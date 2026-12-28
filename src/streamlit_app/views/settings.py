@@ -28,7 +28,10 @@ from app.modules.settings.csp_profiles.application.update_profile import (
     UNSET,
     UpdateProfileCommand,
 )
-from app.modules.settings.csp_profiles.domain.enums import CertificateBundleFormat
+from app.modules.settings.csp_profiles.domain.enums import (
+    CertificateBundleFormat,
+    CSPApiVersion,
+)
 from streamlit_app.services.use_cases import (
     get_change_profile_active_status,
     get_create_csp_profile,
@@ -65,6 +68,7 @@ def _render_create_profile() -> None:
             name = st.text_input("Name")
             base_url = st.text_input("CSP URL", placeholder="https://csp.example")
             username = st.text_input("Username")
+            api_version = st.selectbox("CSP API version", list(CSPApiVersion))
             password = st.text_input("Password", type="password")
             certificate = st.file_uploader(
                 "Client certificate (PEM, P12, or PFX)",
@@ -89,6 +93,7 @@ def _render_create_profile() -> None:
                         name=name,
                         base_url=base_url,
                         username=username,
+                        api_version=api_version,
                         password=_read_password(password),
                         certificate_bundle=CertificateBundleDTO(
                             data=bundle_data,
@@ -133,6 +138,7 @@ def _render_profiles_table(profiles: list[CSPProfileDTO]) -> None:
             {
                 "Name": profile.name,
                 "URL": profile.base_url,
+                "API version": profile.api_version,
                 "Is Active": profile.is_active,
                 "Username": profile.username,
                 "Auth": profile.auth_type,
@@ -164,6 +170,11 @@ def _render_profile_editor(profiles: list[CSPProfileDTO]) -> None:
         name = st.text_input("Name", value=profile.name)
         base_url = st.text_input("CSP URL", value=profile.base_url)
         username = st.text_input("Username", value=profile.username)
+        api_version = st.selectbox(
+            "CSP API version",
+            list(CSPApiVersion),
+            index=list(CSPApiVersion).index(profile.api_version),
+        )
         password = st.text_input(
             "New password (leave blank to preserve)",
             type="password",
@@ -188,6 +199,7 @@ def _render_profile_editor(profiles: list[CSPProfileDTO]) -> None:
             name=name,
             base_url=base_url,
             username=username,
+            api_version=api_version,
             password=password,
             certificate=certificate,
             cert_protected=cert_protected,
@@ -242,6 +254,7 @@ def _update_profile(
     name: str,
     base_url: str,
     username: str,
+    api_version: CSPApiVersion,
     password: str,
     certificate: Any,
     cert_protected: bool,
@@ -271,6 +284,7 @@ def _update_profile(
                     name=name,
                     base_url=base_url,
                     username=username,
+                    api_version=api_version,
                     password=password or UNSET,
                     certificate_bundle=CertificateBundleDTO(
                         data=certificate_data,

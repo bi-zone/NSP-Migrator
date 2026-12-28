@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.modules.mapping.application.nat.zones import AssignNatInterfaceZonesUseCase
 from app.modules.mapping.application.refresh_mapping_scope_catalog_fingerprint import (
     RefreshMappingScopeCatalogFingerprintCommand,
     RefreshMappingScopeCatalogFingerprintUseCase,
@@ -12,6 +13,7 @@ from app.modules.mapping.application.select_entity_with_create_on_sdwan import (
 from app.modules.mapping.domain.entities import MappingEntityResult, MappingScope
 from app.modules.mapping.domain.enums import MappingResultStatus
 from app.modules.mapping.domain.exceptions import MappingModuleNotFoundError
+from app.modules.mapping.domain.nat_scope import NatMappingScope
 from app.modules.mapping.ports.repositories import MappingRepositoryPort
 
 
@@ -26,6 +28,7 @@ class AutoSelectEntitiesWithCreateForScopeResult:
     success_selects: int
     errors: list[str]
     catalog_fingerprint_changed: bool
+    assigned_any_sides: int = 0
 
 
 class AutoSelectEntitiesWithCreateForScopeUseCase:
@@ -34,7 +37,9 @@ class AutoSelectEntitiesWithCreateForScopeUseCase:
         mapping_repo: MappingRepositoryPort,
         select_with_create: SelectEntityWithCreateOnSdwanUseCase,
         refresh_mapping_scope_catalog_fingerprint: RefreshMappingScopeCatalogFingerprintUseCase,
+        nat_zones: AssignNatInterfaceZonesUseCase,
     ) -> None:
+        self.nat_zones = nat_zones
         self.mapping_repo = mapping_repo
         self.select_with_create = select_with_create
         self.refresh_mapping_scope_catalog_fingerprint = (
@@ -89,7 +94,17 @@ class AutoSelectEntitiesWithCreateForScopeUseCase:
             )
             catalog_fingerprint_changed = refresh_result.catalog_fingerprint_changed
 
+        assigned_any_sides = 0
+        if isinstance(mapping_scope, NatMappingScope):
+            try:
+                assigned_any_sides = await self.nat_zones.assign_unresolved_any(
+                    mapping_scope
+                )
+            except Exception as error:
+                errors.append(f"Не удалось назначить зоны Any — {error}")
+
         return AutoSelectEntitiesWithCreateForScopeResult(
+            assigned_any_sides=assigned_any_sides,
             failed_selects=len(errors),
             success_selects=success_auto_creates,
             errors=errors,

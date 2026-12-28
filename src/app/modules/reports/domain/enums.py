@@ -1,6 +1,11 @@
 from enum import StrEnum
 
 
+class ReportKind(StrEnum):
+    FW = "FW"
+    NAT = "NAT"
+
+
 class ReportRuleAction(StrEnum):
     """Action saved with a migrated policy snapshot."""
 
@@ -15,7 +20,17 @@ class ReportRuleMigrationResult(StrEnum):
     PUSHED = "PUSHED"
     FAILED = "FAILED"
 
-    # Reserved for subsequent producers that include non-push execute outcomes.
     MATCHED = "MATCHED"
     COVERED = "COVERED"
     ERROR = "ERROR"
+    SKIPPED = "SKIPPED"
+    COMBINED = "COMBINED"
+
+
+FW_MIGRATION_RESULTS = (
+    ReportRuleMigrationResult.PUSHED,
+    ReportRuleMigrationResult.FAILED,
+    ReportRuleMigrationResult.MATCHED,
+    ReportRuleMigrationResult.COVERED,
+    ReportRuleMigrationResult.ERROR,
+)

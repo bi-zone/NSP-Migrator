@@ -5,17 +5,11 @@ import pandas as pd
 import streamlit as st
 
 from app.core.querying import SortDirection, Sorting
-from app.integrations.sdwan_csp_api.gateways.enums import SdwanDeviceObjectType
-from app.integrations.sdwan_csp_api.gateways.models import SdwanDeviceObject
-from app.integrations.sdwan_csp_api.schemas import AllowedVPCResponse
 from app.modules.canonical.application.use_cases.get_canonical_object import (
     GetCanonicalObjectQuery,
 )
 from app.modules.canonical.application.use_cases.get_canonical_rule_scope import (
     GetCanonicalRuleScopeQuery,
-)
-from app.modules.canonical.application.use_cases.get_latest_snapshot_for_source import (
-    GetLatestCanonicalSnapshotForSourceQuery,
 )
 from app.modules.canonical.domain.enums import ObjectKind
 from app.modules.canonical.ports.rule_repository import (
@@ -23,19 +17,14 @@ from app.modules.canonical.ports.rule_repository import (
     CanonicalRuleSearchScope,
     CanonicalRuleSortField,
 )
-from app.modules.imports.application.use_cases.get_source_snapshots import (
-    GetSourceSnapshotsQuery,
-)
-from app.modules.mapping.application.discover_allowed_vpcs import (
-    DiscoverAllowedVpcsQuery,
-)
-from app.modules.mapping.application.get_sdwan_targets import GetSdwanTargetsQuery
 from app.modules.mapping.application.map_canonical_to_sdwan import (
     MapCanonicalToSdwanCommand,
 )
-from app.modules.mapping.domain.enums import MappingScopeRulesPriority
-from app.modules.settings.csp_profiles.application.list_profiles import (
-    ListProfilesQuery,
+from streamlit_app.components.canonical.migration_setup import render_migration_setup
+from streamlit_app.components.canonical.nat_rules import clear_rule_link
+from streamlit_app.components.canonical.object_values import (
+    object_kind_label,
+    object_value_summary,
 )
 from streamlit_app.components.canonical.rule_selection import (
     dataframe_selection_state,
@@ -46,6 +35,12 @@ from streamlit_app.components.canonical.rule_selection import (
     selection_rows_match,
     visible_rows_token,
 )
+from streamlit_app.components.canonical.snapshots import (
+    MappedSourceSnapshot,
+    load_linked_snapshot,
+    load_mapped_snapshots,
+    render_source_snapshot_selector,
+)
 from streamlit_app.components.trace.view_model import (
     CanonicalDeepLink,
     build_trace_url,
@@ -54,18 +49,14 @@ from streamlit_app.components.trace.view_model import (
 from streamlit_app.services.use_cases import (
     get_canonical_object,
     get_canonical_rule_scope,
-    get_csp_profiles,
-    get_discover_allowed_vpcs,
-    get_latest_canonical_snapshot_for_source,
     get_map_canonical_to_sdwan,
-    get_sdwan_targets,
-    get_source_snapshots,
     run_async,
 )
-from streamlit_app.session.context import context_as_dict, get_context
+from streamlit_app.session.context import SessionContext, context_as_dict, get_context
+from streamlit_app.views import mapped_rules
+from streamlit_app.views.canonical_nat_rules import NAT_SELECTION_KEY, render_nat
 
 PAGE_SIZE = 30
-SNAPSHOT_OPTIONS_LIMIT = 300
 ACTION_OPTIONS = ["Any", "allow", "deny", "permit", "drop", "reject"]
 SORT_FIELD_OPTIONS = {
     "Default (priority)": None,
@@ -86,46 +77,73 @@ SEARCH_SCOPE_OPTIONS = {
 _GROUP_KINDS = {ObjectKind.ADDR_GROUP, ObjectKind.SERVICE_GROUP}
 
 
-def render() -> None:
+def render(*, legacy_nat: bool = False) -> None:
     st.title("Canonical rules")
     context = get_context()
     _ensure_page_state()
     deep_link = parse_canonical_deep_link(st.query_params.to_dict())
+    snapshots = load_mapped_snapshots()
+    linked = None
+    if deep_link:
+        linked = load_linked_snapshot(
+            snapshots, deep_link.source_snapshot_id, deep_link.canonical_snapshot_id
+        )
+        if linked is None:
+            st.warning("The snapshot in this Canonical link is unavailable.")
+            st.button("Clear rule link", on_click=_clear_canonical_deep_link)
+            deep_link = None
+        else:
+            st.session_state["canonical_retained_snapshot"] = linked
 
-    snapshots = _load_snapshots()
-    if not snapshots:
+    retained = st.session_state.get("canonical_retained_snapshot")
+    if not snapshots and retained is None:
         st.info("No mapped snapshots found yet. Upload and map a config first.")
         return
 
-    selected_source_snapshot_id = _render_source_snapshot_selector(
-        snapshots, deep_link=deep_link
+    selected = render_source_snapshot_selector(
+        snapshots, linked_snapshot=linked, retained_snapshot=retained
     )
-    _sync_existing_canonical_for_selected_source(selected_source_snapshot_id)
-    _render_trace_link_action(selected_source_snapshot_id)
+    _sync_existing_canonical_for_selected_source(selected.canonical.id)
 
-    if context.canonical_snapshot_id is None:
-        st.info(
-            "No canonical snapshot selected yet. Map snapshot on Upload page first."
-        )
-        with st.expander("Session context"):
-            st.json(context_as_dict())
+    mode_key = "canonical_rule_type"
+    if st.session_state.get("canonical_legacy_nat") != legacy_nat:
+        st.session_state["canonical_legacy_nat"] = legacy_nat
+        st.session_state["canonical_last_rule_type"] = "NAT" if legacy_nat else "FW"
+    preferred_mode = st.session_state["canonical_last_rule_type"]
+    if deep_link:
+        preferred_mode = "NAT" if deep_link.canonical_kind == "nat_rule" else "FW"
+    if st.session_state.get(mode_key) != preferred_mode:
+        st.session_state[mode_key] = preferred_mode
+    mode = st.segmented_control(
+        "Canonical rule type",
+        ("FW", "NAT"),
+        required=True,
+        key=mode_key,
+        on_change=_change_rule_type,
+    )
+    st.session_state["canonical_last_rule_type"] = mode
+    if mode == "NAT":
+        render_nat(selected, deep_link=deep_link)
         return
 
-    active_deep_link = _matching_canonical_deep_link(
-        deep_link,
-        source_snapshot_id=selected_source_snapshot_id,
-        canonical_snapshot_id=context.canonical_snapshot_id,
-    )
-    if deep_link and active_deep_link is None:
-        st.warning(
-            "This Canonical ID belongs to a different canonical snapshot. "
-            "The latest snapshot for the selected source is shown instead."
-        )
+    _render_fw(context, selected, deep_link)
+
+
+def render_legacy_nat() -> None:
+    render(legacy_nat=True)
+
+
+def _render_fw(
+    context: SessionContext,
+    selected: MappedSourceSnapshot,
+    active_deep_link: CanonicalDeepLink | None,
+) -> None:
+    _render_trace_link_action(selected.source.id)
     if active_deep_link:
         _apply_canonical_deep_link(active_deep_link)
         _render_canonical_deep_link_banner(active_deep_link)
 
-    zone_options, object_options = _load_filter_options(context.canonical_snapshot_id)
+    zone_options, object_options = _load_filter_options(selected.canonical.id)
     _render_filters_panel(zone_options, object_options)
     _render_rules_table(context)
 
@@ -150,6 +168,7 @@ def _render_trace_link_action(selected_source_snapshot_id: UUID) -> None:
         )
         return
     if st.button("Open Trace", key="canonical_open_trace"):
+        st.session_state["trace_mode"] = "FW"
         st.session_state["trace_selected_source_snapshot"] = str(
             selected_source_snapshot_id
         )
@@ -174,89 +193,11 @@ def _ensure_page_state() -> None:
     st.session_state.setdefault("canonical_filter_object_ids", [])
     st.session_state.setdefault("canonical_sort_by_label", "Default (priority)")
     st.session_state.setdefault("canonical_sort_dir", "asc")
-    st.session_state.setdefault("canonical_selected_source_snapshot", None)
-    st.session_state.setdefault("canonical_migration_name", "")
-    st.session_state.setdefault("canonical_selected_sdwan_target_id", None)
     st.session_state.setdefault("canonical_deep_rule_ids", [])
     st.session_state.setdefault("canonical_deep_link_signature", None)
     st.session_state.setdefault("canonical_rules_visible_ids", None)
     st.session_state.setdefault("canonical_rules_table_key", None)
     st.session_state.setdefault("canonical_rules_pending_sync", False)
-
-
-def _load_snapshots() -> list:
-    with st.spinner("Loading source snapshots..."):
-        result = run_async(
-            get_source_snapshots().execute(
-                GetSourceSnapshotsQuery(limit=SNAPSHOT_OPTIONS_LIMIT)
-            )
-        )
-    mapped_snapshots = []
-    for snapshot in result.snapshots:
-        latest = run_async(
-            get_latest_canonical_snapshot_for_source().execute(
-                GetLatestCanonicalSnapshotForSourceQuery(source_snapshot_id=snapshot.id)
-            )
-        )
-        if latest.snapshot is not None:
-            mapped_snapshots.append(snapshot)
-    return mapped_snapshots
-
-
-def _format_source_snapshot_label(snapshot) -> str:
-    source_name = snapshot.source_name or "unknown-source"
-    file_name = snapshot.file_name or "n/a"
-    created_at = snapshot.created_at.strftime("%Y-%m-%d %H:%M:%S")
-    short_id = str(snapshot.id).split("-")[0]
-    return f"{source_name} | {file_name} | {created_at} | {short_id}"
-
-
-def _render_source_snapshot_selector(
-    snapshots: list,
-    *,
-    deep_link: CanonicalDeepLink | None = None,
-) -> UUID:
-    options_by_id = {str(s.id): s for s in snapshots}
-    option_ids = list(options_by_id.keys())
-    context = get_context()
-    preferred_snapshot_id = None
-    if deep_link and str(deep_link.source_snapshot_id) in option_ids:
-        preferred_snapshot_id = str(deep_link.source_snapshot_id)
-    elif context.snapshot_id:
-        preferred_snapshot_id = str(context.snapshot_id)
-    elif st.session_state["canonical_selected_source_snapshot"]:
-        preferred_snapshot_id = st.session_state["canonical_selected_source_snapshot"]
-
-    default_index = 0
-    if preferred_snapshot_id in option_ids:
-        default_index = option_ids.index(preferred_snapshot_id)
-
-    selected_option = st.selectbox(
-        "Source snapshot",
-        options=option_ids,
-        index=default_index,
-        format_func=lambda option_id: _format_source_snapshot_label(
-            options_by_id[option_id]
-        ),
-    )
-    st.session_state["canonical_selected_source_snapshot"] = selected_option
-    return options_by_id[selected_option].id
-
-
-def _matching_canonical_deep_link(
-    deep_link: CanonicalDeepLink | None,
-    *,
-    source_snapshot_id: UUID,
-    canonical_snapshot_id: UUID,
-) -> CanonicalDeepLink | None:
-    if deep_link is None:
-        return None
-    if (
-        deep_link.source_snapshot_id != source_snapshot_id
-        or deep_link.canonical_snapshot_id != canonical_snapshot_id
-    ):
-        return None
-    return deep_link
 
 
 def _apply_canonical_deep_link(deep_link: CanonicalDeepLink) -> None:
@@ -285,10 +226,17 @@ def _apply_canonical_deep_link(deep_link: CanonicalDeepLink) -> None:
     st.session_state["canonical_deep_link_signature"] = signature
 
 
+def _change_rule_type() -> None:
+    st.session_state["canonical_last_rule_type"] = st.session_state["canonical_rule_type"]
+    if st.session_state["canonical_deep_link_signature"] is not None:
+        _reset_filters_state()
+    _clear_canonical_deep_link()
+
+
 def _clear_canonical_deep_link() -> None:
     st.session_state["canonical_deep_rule_ids"] = []
     st.session_state["canonical_deep_link_signature"] = None
-    st.query_params.clear()
+    clear_rule_link()
 
 
 def _render_canonical_deep_link_banner(deep_link: CanonicalDeepLink) -> None:
@@ -302,29 +250,22 @@ def _render_canonical_deep_link_banner(deep_link: CanonicalDeepLink) -> None:
             st.rerun()
 
 
-def _sync_existing_canonical_for_selected_source(source_snapshot_id: UUID) -> None:
+def _sync_existing_canonical_for_selected_source(canonical_snapshot_id: UUID) -> None:
     context = get_context()
-    latest = run_async(
-        get_latest_canonical_snapshot_for_source().execute(
-            GetLatestCanonicalSnapshotForSourceQuery(
-                source_snapshot_id=source_snapshot_id
-            )
-        )
+    previous_id = st.session_state.get(
+        "canonical_active_snapshot_id", context.canonical_snapshot_id
     )
-    if latest.snapshot is None:
-        context.canonical_snapshot_id = None
-        context.mapping_scope_id = None
-        return
-    if context.canonical_snapshot_id != latest.snapshot.id:
-        context.canonical_snapshot_id = latest.snapshot.id
-        context.mapping_scope_id = None
-        st.session_state["canonical_page"] = 1
+    if previous_id != canonical_snapshot_id:
+        _discard_rules_table_widget_state()
+        _reset_filters_state()
+        st.session_state["canonical_deep_link_signature"] = None
         st.session_state["canonical_selected_rule_ids"] = set()
-        st.session_state["canonical_rules_visible_ids"] = None
-        st.session_state["canonical_rules_table_key"] = None
-        st.session_state["canonical_rules_pending_sync"] = False
-        st.session_state["canonical_migration_name"] = ""
-        st.session_state["canonical_selected_sdwan_target_id"] = None
+        st.session_state[NAT_SELECTION_KEY] = set()
+        context.selected_canonical_rule_ids = None
+        context.mapping_scope_id = None
+        context.nat_mapping_scope_id = None
+    context.canonical_snapshot_id = canonical_snapshot_id
+    st.session_state["canonical_active_snapshot_id"] = canonical_snapshot_id
 
 
 def _load_filter_options(
@@ -640,7 +581,7 @@ def _render_rules_table(context) -> None:
         f"{page}_{visible_rows_token(page_rule_ids)}"
     )
     _replace_rules_table_widget_key(table_key)
-    if data_changed or pending_sync:
+    if data_changed or pending_sync or table_key not in st.session_state:
         st.session_state[table_key] = dataframe_selection_state(visible_indices)
 
     event = st.dataframe(
@@ -712,168 +653,29 @@ def _render_rules_table(context) -> None:
     _render_migration_form(context, selected_ids)
 
 
-@st.cache_data(ttl=60)
-def _load_sdwan_targets(profile_id: UUID, vpc_id: str) -> list[dict[str, str]]:
-    targets: list[SdwanDeviceObject] = run_async(
-        get_sdwan_targets().execute(GetSdwanTargetsQuery(profile_id, vpc_id))
-    ).targets
-
-    return [
-        {
-            "id": target.dev_obj_id,
-            "name": target.name,
-            "type": target.type,
-            "cpe_id": target.cpe_id if target.cpe_id else "not CPE",
-        }
-        for target in targets
-    ]
-
-
-def _render_migration_form(context, selected_ids: set[str]) -> None:
-    st.markdown("### Migration setup")
-    st.caption(
-        "Select rules in the table above, then configure CSP target and generate mapping."
-    )
-    if not selected_ids:
-        st.info("No rules selected yet. Multi-select rows in the table to enable migration.")
-
-    # -- select profile
-    profiles = run_async(
-        get_csp_profiles().execute(query=ListProfilesQuery(active_only=True))
-    ).profiles
-    if not profiles:
-        st.warning("Create a CSP profile in Settings first.")
-        return
-
-    profile_by_id = {profile.id: profile for profile in profiles}
-    profile_ids = list(profile_by_id)
-
-    selected_profile_id = st.selectbox(
-        "CSP profile",
-        options=profile_ids,
-        format_func=lambda item: profile_by_id[item].name,
-    )
-
-    # -- select vpc from list, awailable for profile
-    vpcs: list[AllowedVPCResponse] = run_async(
-        get_discover_allowed_vpcs().execute(
-            DiscoverAllowedVpcsQuery(selected_profile_id)
-        )
-    ).vpcs
-    if not vpcs:
-        st.warning("Selected profile has no allowed VPCs.")
-        return
-
-    vpc_by_id: dict[str, AllowedVPCResponse] = {vpc.vpc_id: vpc for vpc in vpcs}
-    selected_vpc_id = st.selectbox(
-        "VPC",
-        options=list(vpc_by_id),
-        format_func=lambda vpc_id: (
-            f"{vpc_by_id[vpc_id].project_name} ({vpc_by_id[vpc_id].customer_name})"
-            if vpc_by_id[vpc_id].project_name and vpc_by_id[vpc_id].customer_name
-            else vpc_id
-        ),
-    )
-
-    # -- select target (device object - cpe/group) of selected vpc
-    targets = _load_sdwan_targets(selected_profile_id, selected_vpc_id)
-    if not targets:
-        st.warning("No SD-WAN targets available for Install On.")
-        return
-
-    target_by_id = {target["id"]: target for target in targets}
-    target_ids = list(target_by_id.keys())
-
-    # -- check values in state
-    if context.migration_name and not st.session_state["canonical_migration_name"]:
-        st.session_state["canonical_migration_name"] = context.migration_name
-    if (
-        context.selected_sdwan_target_id
-        and st.session_state["canonical_selected_sdwan_target_id"] is None
-    ):
-        st.session_state["canonical_selected_sdwan_target_id"] = (
-            context.selected_sdwan_target_id
-        )
-
-    st.text_input("Migration name", key="canonical_migration_name")
-
-    selected_target_id: str | None = st.selectbox(
-        "Install On",
-        options=target_ids,
-        # index=default_index,
-        key="canonical_selected_sdwan_target_id",
-        format_func=lambda target_id: _format_install_target_label(
-            target_by_id[target_id]
-        ),
-    )
-    if not selected_target_id:
-        return
-
-    selected_target = target_by_id[selected_target_id]
-    is_device: bool = selected_target["type"] == SdwanDeviceObjectType.DEVICE
-
-    if is_device:
-        # For device always LOCAL, selector not needed
-        st.session_state["canonical_policies_priority"] = (
-            MappingScopeRulesPriority.LOCAL
-        )
-    else:
-        st.selectbox(
-            "Policies priority placement (for GROUP only)",
-            options=[
-                MappingScopeRulesPriority.PRE,
-                MappingScopeRulesPriority.POST,
-            ],
-            index=1,
-            key="canonical_policies_priority",
-            format_func=lambda priority: priority.value.upper(),
-        )
-
-    if st.button("Generate rules", type="primary"):
-        context.selected_csp_profile_id = selected_profile_id
-        context.selected_vpc_id = selected_vpc_id
-        _run_generate_rules(context, selected_ids)
-
-    if context.mapping_scope_id is not None:
-        st.success(f"Rules generated. mapping_scope_id={context.mapping_scope_id}")
-
-
-def _run_generate_rules(context, selected_ids: set[str]) -> None:
-    if not selected_ids:
-        st.error("Select at least one rule first.")
-        return
-
-    migration_name = st.session_state["canonical_migration_name"].strip()
-    if not migration_name:
-        st.error("Migration name is required.")
-        return
-
-    selected_target_id = st.session_state["canonical_selected_sdwan_target_id"]
-    if not selected_target_id:
-        st.error("Install On target is required.")
-        return
-
-    selected_policies_priority = st.session_state["canonical_policies_priority"]
-    if not selected_policies_priority:
-        st.error("Priority should be selected.")
-        return
-
+def _render_migration_form(context: SessionContext, selected_ids: set[str]) -> None:
     if context.canonical_snapshot_id is None:
-        st.error("Canonical snapshot is missing.")
         return
-    if context.selected_csp_profile_id is None or not context.selected_vpc_id:
-        st.error("CSP profile and VPC are required.")
+    setup = render_migration_setup(
+        key=f"canonical_fw_migration_{context.canonical_snapshot_id}",
+        selected_count=len(selected_ids),
+        initial_name=context.migration_name or "",
+        initial_target_id=context.selected_sdwan_target_id,
+    )
+    if setup is None:
+        if context.mapping_scope_id is not None:
+            st.success(f"Rules generated. mapping_scope_id={context.mapping_scope_id}")
         return
 
     with st.spinner("Generating rules..."):
         result = run_async(
             get_map_canonical_to_sdwan().execute(
                 MapCanonicalToSdwanCommand(
-                    mapping_scope_title=migration_name,
-                    csp_profile_id=context.selected_csp_profile_id,
-                    vpc_id=context.selected_vpc_id,
-                    sdwan_target_id=selected_target_id,
-                    rules_priority=selected_policies_priority,
+                    mapping_scope_title=setup.name,
+                    csp_profile_id=setup.csp_profile_id,
+                    vpc_id=setup.vpc_id,
+                    sdwan_target_id=setup.target_id,
+                    rules_priority=setup.priority,
                     canonical_snapshot_id=context.canonical_snapshot_id,
                     canonical_rules_ids=[
                         UUID(rule_id) for rule_id in sorted(selected_ids)
@@ -882,21 +684,18 @@ def _run_generate_rules(context, selected_ids: set[str]) -> None:
             )
         )
 
-    context.migration_name = migration_name
-    context.selected_sdwan_target_id = selected_target_id
+    context.migration_name = setup.name
+    context.selected_csp_profile_id = setup.csp_profile_id
+    context.selected_vpc_id = setup.vpc_id
+    context.selected_sdwan_target_id = setup.target_id
     context.mapping_scope_id = result.mapping_scope_id
-
+    context.nat_mapping_scope_id = None
+    context.execute_plan_id = None
+    st.session_state[mapped_rules.MAPPING_SCOPE_ID_KEY] = str(result.mapping_scope_id)
     st.success(
         f"Mapped {result.mapped_rules_count} rules. mapping_scope_id={result.mapping_scope_id}"
     )
-    try:
-        st.switch_page("execute-rules")
-    except Exception:
-        st.info("Open 'Execute rules' page to continue with CPE selection.")
-
-
-def _format_install_target_label(target: dict[str, str]) -> str:
-    return f"{target['name']} | {target['type'].upper()} | {target['id']}"
+    st.switch_page(mapped_rules.page())
 
 
 def _discard_rules_table_widget_state() -> None:
@@ -1065,36 +864,6 @@ def _load_object_members(
         return []
 
 
-def _object_kind_label(obj) -> str:
-    if obj is None:
-        return "unknown"
-    kind = getattr(obj, "object_kind", None)
-    if kind is None:
-        return "unknown"
-    return kind.value if isinstance(kind, ObjectKind) else str(kind)
-
-
-def _object_value_summary(obj) -> str:
-    """Human-readable leaf payload (cidr/fqdn/ports) for inspector cards."""
-    if obj is None:
-        return "—"
-    if obj.cidr:
-        return obj.cidr
-    if obj.fqdn:
-        return obj.fqdn
-    if obj.range_start and obj.range_end:
-        return f"{obj.range_start}–{obj.range_end}"
-    if obj.protocol:
-        port = ""
-        if obj.port_from is not None:
-            if obj.port_to is not None and obj.port_to != obj.port_from:
-                port = f" {obj.port_from}-{obj.port_to}"
-            else:
-                port = f"/{obj.port_from}"
-        return f"{obj.protocol}{port}"
-    return _object_kind_label(obj)
-
-
 def _parse_description_pairs(description: str | None) -> list[tuple[str, str]]:
     if not description:
         return []
@@ -1140,8 +909,8 @@ def _render_group_members(
         child_id = str(member["child_object_id"])
         child = object_by_id.get(child_id)
         child_label = _object_label(child, UUID(child_id))
-        kind = _object_kind_label(child)
-        value = _object_value_summary(child)
+        kind = object_kind_label(child)
+        value = object_value_summary(child)
         if value and value != kind:
             st.markdown(f"- `{child_label}` · {kind} · `{value}`")
         else:
@@ -1170,7 +939,7 @@ def _render_object_side(
     for operand in operands:
         obj = object_by_id.get(str(operand.target_object_id))
         label = _object_label(obj, operand.target_object_id)
-        kind = _object_kind_label(obj)
+        kind = object_kind_label(obj)
         if _is_group_object(obj):
             with st.expander(f"Group · `{label}`", expanded=True):
                 st.caption(f"kind: `{kind}`")
@@ -1183,7 +952,7 @@ def _render_object_side(
             with st.container(border=True):
                 st.markdown(f"`{label}`")
                 st.caption(f"Leaf · `{kind}` — no nested members")
-                value = _object_value_summary(obj)
+                value = object_value_summary(obj)
                 if value and value != kind:
                     st.code(value, language=None)
 

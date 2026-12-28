@@ -37,16 +37,16 @@ class ReportRuleValuesResolver:
             policy_name=rule.policy_name,
             action=rule.action,
             priority=rule.priority,
-            src_zone_names=self._resolve_zone_names(rule.src_zone_ids),
-            dst_zone_names=self._resolve_zone_names(rule.dst_zone_ids),
-            src_addr_values=self._resolve_address_values(rule.src_addr_object_ids),
-            dst_addr_values=self._resolve_address_values(rule.dst_addr_object_ids),
-            service_values=self._resolve_service_values(rule.service_ids),
+            src_zone_names=self.resolve_zone_names(rule.src_zone_ids),
+            dst_zone_names=self.resolve_zone_names(rule.dst_zone_ids),
+            src_addr_values=self.resolve_address_values(rule.src_addr_object_ids),
+            dst_addr_values=self.resolve_address_values(rule.dst_addr_object_ids),
+            service_values=self.resolve_service_values(rule.service_ids),
             migration_result=rule.migration_result,
             reason=rule.reason,
         )
 
-    def _resolve_zone_names(self, ids: Iterable[int]) -> tuple[str, ...]:
+    def resolve_zone_names(self, ids: Iterable[int]) -> tuple[str, ...]:
         values: list[str] = []
         for zone_id in ids:
             zone = self._zones_by_id.get(zone_id)
@@ -54,7 +54,7 @@ class ReportRuleValuesResolver:
                 values.append(zone.name)
         return tuple(values)
 
-    def _resolve_address_values(self, ids: Iterable[int]) -> tuple[str, ...]:
+    def resolve_address_values(self, ids: Iterable[int]) -> tuple[str, ...]:
         values: list[str] = []
         for address_object_id in ids:
             try:
@@ -71,7 +71,7 @@ class ReportRuleValuesResolver:
             )
         return tuple(values)
 
-    def _resolve_service_values(self, ids: Iterable[int]) -> tuple[str, ...]:
+    def resolve_service_values(self, ids: Iterable[int]) -> tuple[str, ...]:
         values: list[str] = []
         for service_id in ids:
             service = self._services_by_id.get(service_id)

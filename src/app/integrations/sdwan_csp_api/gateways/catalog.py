@@ -166,6 +166,7 @@ class SDWANCatalogGateway(SDWANCatalogGatewayPort):
                 name=d.name,
                 type=SdwanDeviceObjectType(d.type),
                 cpe_id=d.cpe.cpe_id if d.cpe else None,
+                is_cluster=d.type == SdwanDeviceObjectType.GROUP and not d.is_global and bool(d.cpe_cluster),
             )
             for d in device_objects
         ]
@@ -188,6 +189,11 @@ class SDWANCatalogGateway(SDWANCatalogGatewayPort):
             name=device_obj.name,
             type=SdwanDeviceObjectType(device_obj.type),
             cpe_id=device_obj.cpe.cpe_id if device_obj.cpe else None,
+            is_cluster=(
+                device_obj.type == SdwanDeviceObjectType.GROUP
+                and not device_obj.is_global
+                and bool(device_obj.cpe_cluster)
+            ),
         )
 
     async def _get_addr_objects_resp_with_expanded_groups(

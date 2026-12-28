@@ -18,8 +18,8 @@ from app.infrastructure.db.session_factory import SQLAlchemySessionFactory
 from app.modules.canonical.adapters.db.uow import CanonicalUoW
 from app.modules.canonical.application.use_cases.save_canonical_snapshot import (
     SaveCanonicalSnapshotCommand,
-    SaveCanonicalSnapshotUseCase,
 )
+from app.modules.canonical.di.container import CanonicalModuleContainer
 from app.modules.canonical.domain import (
     CanonicalIssue,
     CanonicalObject,
@@ -45,6 +45,11 @@ class CanonicalScenario:
     members: list[CanonicalObjectMember]
     operands: list[CanonicalRuleOperand]
     issues: list[CanonicalIssue]
+
+
+@pytest.fixture
+def canonical_container(session_factory: SQLAlchemySessionFactory) -> CanonicalModuleContainer:
+    return CanonicalModuleContainer(session_factory=session_factory)
 
 
 @pytest.fixture
@@ -111,7 +116,7 @@ async def _seed_source_snapshot(session: AsyncSession, *, label: str) -> UUID:
 @pytest.fixture
 def canonical_scenario_factory(
     db_session: AsyncSession,
-    canonical_uow_factory: Callable[[], CanonicalUoW],
+    canonical_container: CanonicalModuleContainer,
 ) -> Callable[..., object]:
     """Create a rich canonical graph through the real save use case."""
 
@@ -322,7 +327,7 @@ def canonical_scenario_factory(
             )
         ]
 
-        result = await SaveCanonicalSnapshotUseCase(canonical_uow_factory()).execute(
+        result = await canonical_container.save_canonical_snapshot_use_case().execute(
             SaveCanonicalSnapshotCommand(
                 source_snapshot_id=source_snapshot_id,
                 normalizer_code="canonical_test",

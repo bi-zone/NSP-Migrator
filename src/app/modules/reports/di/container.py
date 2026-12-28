@@ -16,6 +16,9 @@ from app.modules.reports.application.use_cases.get_report_headers import (
 from app.modules.reports.application.use_cases.get_report_rules import (
     GetReportRulesUseCase,
 )
+from app.modules.reports.application.use_cases.save_nat_report import (
+    SaveNatReportUseCase,
+)
 from app.modules.reports.application.use_cases.save_report import SaveReportUseCase
 
 
@@ -40,6 +43,12 @@ class ReportsModuleContainer(DeclarativeContainer):
 
     save_report_use_case = providers.Factory(
         SaveReportUseCase,
+        uow=uow,
+        sdwan_gateway_provider=sdwan_gateway_provider,
+    )
+
+    save_nat_report_use_case = providers.Factory(
+        SaveNatReportUseCase,
         uow=uow,
         sdwan_gateway_provider=sdwan_gateway_provider,
     )

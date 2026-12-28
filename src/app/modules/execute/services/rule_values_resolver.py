@@ -271,7 +271,9 @@ class RuleValuesResolver:
         zones: list[SdwanZone],
         services: list[SdwanService],
         address_objects: list[SdwanAddrObject],
+        match_zones_by_id: bool = False,
     ) -> None:
+        self._match_zones_by_id = match_zones_by_id
         self._zones_by_id: dict[int, SdwanZone] = {zone.id: zone for zone in zones}
         self._services_by_id: dict[int, SdwanService] = {
             int(service.id): service for service in services
@@ -362,7 +364,9 @@ class RuleValuesResolver:
             zone = self._zones_by_id.get(zone_id)
             if not zone:
                 raise RuleValueNormalizationError(f"Unknown zone id: {zone_id}")
-            values.add(_normalize_text(zone.name))
+            values.add(
+                str(zone.id) if self._match_zones_by_id else _normalize_text(zone.name)
+            )
         return frozenset(values)
 
     def _resolve_address_values(

@@ -18,6 +18,7 @@ from app.modules.imports.application.use_cases.upload_artifact import (
 from app.modules.imports.cisco_asa.application.use_cases.run_cisco_mapping import (
     RunCiscoMappingCommand,
 )
+from streamlit_app.components.canonical.snapshots import load_mapped_snapshots
 from streamlit_app.services.use_cases import (
     get_create_import_source,
     get_import_vendors,
@@ -200,6 +201,7 @@ def _render_map_uploaded_snapshot_action() -> None:
                 )
             )
         context.canonical_snapshot_id = result.canonical_snapshot_id
+        load_mapped_snapshots.clear()
         st.success(
             f"Canonical snapshot ready: {result.canonical_snapshot_id}. Existing result reused when available."
         )

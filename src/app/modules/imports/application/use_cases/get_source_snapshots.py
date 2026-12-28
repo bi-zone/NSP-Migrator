@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from uuid import UUID
 
 from app.infrastructure.db.transactional import async_transactional
 from app.modules.imports.application.dto import SourceSnapshotListItemDTO
@@ -12,17 +13,21 @@ from app.modules.imports.ports.uow import ImportsUoWPort
 @dataclass(slots=True)
 class GetSourceSnapshotsQuery:
     """Query parameters for recent snapshots list."""
+
     limit: int = 200
+    source_snapshot_id: UUID | None = None
 
 
 @dataclass(slots=True)
 class GetSourceSnapshotsResult:
     """Represent output payload returned by GetSourceSnapshots flow."""
+
     snapshots: list[SourceSnapshotListItemDTO]
 
 
 class GetSourceSnapshotsUseCase:
     """Read-only use case enriching snapshots with source and file names."""
+
     def __init__(self, uow: ImportsUoWPort) -> None:
         self.uow = uow
 
@@ -38,7 +43,11 @@ class GetSourceSnapshotsUseCase:
         Returns:
             Snapshot list enriched with source and file names.
         """
-        snapshots = await self.uow.snapshots.list_recent(limit=query.limit)
+        if query.source_snapshot_id is None:
+            snapshots = await self.uow.snapshots.list_recent(limit=query.limit)
+        else:
+            snapshot = await self.uow.snapshots.get_by_id(query.source_snapshot_id)
+            snapshots = [snapshot] if snapshot else []
         sources_cache: dict[str, str] = {}
         file_names_cache: dict[str, str | None] = {}
         snapshot_dtos: list[SourceSnapshotListItemDTO] = []

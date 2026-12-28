@@ -32,5 +32,7 @@ class RemoveProfilePasswordUseCase:
         metadata = replace(profile.credential_metadata, has_password=False)
         updated = profile.update(credential_metadata=metadata)
 
+        if not await self.uow.profiles.update(updated):
+            raise CSPProfileNotFoundError
         await self.uow.credentials.remove_password(profile.id)
         return profile_to_dto(updated)

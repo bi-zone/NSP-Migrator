@@ -28,6 +28,7 @@ class GetCanonicalSnapshotQuery:
     """Input for full snapshot graph load."""
 
     canonical_snapshot_id: UUID
+    include_graph: bool = True
 
 
 @dataclass(slots=True)
@@ -59,6 +60,11 @@ class GetCanonicalSnapshotUseCase:
         if snapshot is None:
             raise CanonicalModuleNotFoundError(
                 f"Canonical snapshot not found: {query.canonical_snapshot_id}"
+            )
+
+        if not query.include_graph:
+            return GetCanonicalSnapshotResult(
+                snapshot=snapshot_to_dto(snapshot), zones=[], objects=[], rules=[]
             )
 
         zones = await self.uow.zones.get_by_snapshot(query.canonical_snapshot_id)

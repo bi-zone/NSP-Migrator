@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import datetime
 from uuid import UUID
 
+from app.core.errors import ConflictError
 from app.integrations.sdwan_csp_api.client_factory import SDWANClientFactory
 from app.integrations.sdwan_csp_api.interfaces import ISDWANCspHttpClient
 from app.integrations.sdwan_csp_api.schemas import AllowedVPCResponse
@@ -35,6 +37,8 @@ class SDWANClientProvider:
         self,
         profile_id: UUID,
         vpc_id: str | None,
+        *,
+        scope_created_at: datetime | None = None,
     ) -> AsyncIterator[ISDWANCspHttpClient]:
         uow = self._uow_factory()
         async with uow:
@@ -44,6 +48,10 @@ class SDWANClientProvider:
                     raise CSPProfileRequiredError
                 raise CSPProfileNotFoundError
 
+            if scope_created_at is not None and profile.updated_at > scope_created_at:
+                raise ConflictError(
+                    "CSP profile changed. Create a new mapping scope and execute plan."
+                )
             credentials = await uow.credentials.get_for_connection(profile_id)
 
         if credentials is None or not profile.is_connectable:

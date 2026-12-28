@@ -95,6 +95,7 @@ class PushExecutePlanRulesUseCase:
         async with self.sdwan_gateway_provider.acquire(
             mapping_scope.csp_profile_id,
             mapping_scope.vpc_id,
+            scope_created_at=mapping_scope.created_at,
         ) as sdwan_gateway:
             # -- check that sdwan catalog is actual
             current_catalog: SdwanFullCatalog = (
@@ -111,6 +112,7 @@ class PushExecutePlanRulesUseCase:
                 sdwan_target_id=mapping_scope.sdwan_target_id,
                 plan_rules=sorted(execute_plan_rules, key=lambda rule: rule.priority),
                 priority=mapping_scope.rules_priority,
+                catalog=current_catalog,
             )
             # -- mark plan rule as succeeded or failed
             plan_rules_by_id = {rule.id: rule for rule in execute_plan_rules}
@@ -128,6 +130,13 @@ class PushExecutePlanRulesUseCase:
                 for result in push_results
                 if result.sdwan_rule_id is not None
             ]
+            if sdwan_gateway.supports_bulk and not pushed_rule_ids:
+                errors = dict.fromkeys(
+                    result.error for result in push_results if result.error
+                )
+                raise ConflictError(
+                    " ".join(errors) or "No FW policies were confirmed."
+                )
             pushed_rules: list[SdwanRuleDTO] = []
             if pushed_rule_ids:
                 pushed_rules = await sdwan_gateway.get_rules(pushed_rule_ids)

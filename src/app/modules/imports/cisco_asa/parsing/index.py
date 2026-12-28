@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.modules.imports.cisco_asa.domain.parsed_config import CryptoMapLink
 from app.modules.imports.cisco_asa.parsing.tree import ConfigTree
@@ -44,6 +44,7 @@ class AsaIndex:
     object_group_protocol: dict[str, int]
     interfaces_nameif: dict[str, str]
     crypto_map_by_acl: dict[str, list[CryptoMapLink]]
+    address_aliases: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_tree(cls, tree: ConfigTree) -> AsaIndex:  # noqa: C901
@@ -64,11 +65,18 @@ class AsaIndex:
         interfaces_nameif: dict[str, str] = {}
         crypto_map_by_acl: dict[str, list[CryptoMapLink]] = {}
 
+        address_aliases: dict[str, str] = {}
         current_interface: str | None = None
 
         for node in tree.nodes:
             s = node.line.stripped
             low = s.lower()
+
+            if node.parent_idx is None and low.startswith("name "):
+                fields = s.split(maxsplit=3)
+                if len(fields) >= 3:
+                    address_aliases[fields[2]] = fields[1]
+                continue
 
             if low.startswith("interface "):
                 current_interface = s.split(maxsplit=1)[1].strip()
@@ -132,4 +140,5 @@ class AsaIndex:
             object_group_protocol=object_group_protocol,
             interfaces_nameif=interfaces_nameif,
             crypto_map_by_acl=crypto_map_by_acl,
+            address_aliases=address_aliases,
         )

@@ -1,8 +1,10 @@
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
+from unittest.mock import AsyncMock
 
 import pytest
 
+from app.integrations.sdwan_csp_api.client import SDWANCspHttpClient
 from app.integrations.sdwan_csp_api.gateways.enums import (
     SdwanAddrObjectType,
     SdwanServiceL4Proto,
@@ -97,6 +99,35 @@ async def test_mapping_gateway_translates_all_supported_address_creation_payload
             "raw": False,
         },
     ]
+
+
+@pytest.mark.asyncio
+async def test_ip_range_override_uses_csp_wire_field_names(monkeypatch):
+    client = SDWANCspHttpClient(
+        base_url="https://csp.test",
+        username="test",
+        password="test",
+        requester=None,
+        vpc_id="test-vpc",
+    )
+    send = AsyncMock(return_value=[42])
+    monkeypatch.setattr(client, "authorized_request", send)
+    gateway = MappingSDWANGateway(client, _CatalogGatewayFake())
+
+    assert await gateway.create_addr_objects_bulk([
+        CreateAddrObjectPayload(
+            SdwanAddrObjectType.IP_RANGE,
+            ip_range_from="192.0.2.10",
+            ip_range_to="192.0.2.12",
+        )
+    ]) == [42]
+    [payload] = send.await_args.kwargs["json"]
+    assert payload["data"] == {
+        "type": "ip_range",
+        "from": "192.0.2.10",
+        "to": "192.0.2.12",
+        "raw": False,
+    }
 
 
 @pytest.mark.asyncio

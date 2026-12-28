@@ -16,17 +16,22 @@ from app.modules.canonical.application.use_cases.get_canonical_object import (
 from app.modules.canonical.application.use_cases.get_canonical_rule_scope import (
     GetCanonicalRuleScopeQuery,
 )
-from app.modules.canonical.application.use_cases.get_latest_snapshot_for_source import (
-    GetLatestCanonicalSnapshotForSourceQuery,
-)
 from app.modules.canonical.ports.rule_repository import CanonicalRuleFilters
 from app.modules.imports.application.use_cases.get_source_artifact import (
     GetSourceArtifactQuery,
 )
-from app.modules.imports.application.use_cases.get_source_snapshots import (
-    GetSourceSnapshotsQuery,
-)
 from app.modules.trace.application.dto import GetTraceForCanonicalSnapshotQuery
+from app.modules.trace.domain.enums import TraceCanonicalKind
+from streamlit_app.components.canonical.nat_rules import (
+    clear_rule_link,
+    select_nat_snapshot,
+)
+from streamlit_app.components.canonical.snapshots import (
+    MappedSourceSnapshot,
+    load_mapped_snapshots,
+    render_source_snapshot_selector,
+)
+from streamlit_app.components.trace import nat
 from streamlit_app.components.trace.view_model import (
     KIND_LABELS,
     ROLE_LABELS,
@@ -42,16 +47,13 @@ from streamlit_app.services.use_cases import (
     get_canonical_issues,
     get_canonical_object,
     get_canonical_rule_scope,
-    get_latest_canonical_snapshot_for_source,
     get_source_artifact,
-    get_source_snapshots,
     get_trace_for_canonical_snapshot,
     run_async,
 )
 from streamlit_app.session.context import get_context
 
 TRACE_FETCH_LIMIT = 10_000
-SNAPSHOT_OPTIONS_LIMIT = 300
 LEGACY_ZONE_INFO_CODES = {
     "global_acl_scope_no_interface_zones",
     "unresolved_zone",
@@ -67,21 +69,64 @@ def render() -> None:
     _ensure_page_state()
 
     deep_link = parse_trace_deep_link(st.query_params.to_dict())
+    st.session_state.setdefault("trace_mode", "FW")
+    if deep_link:
+        linked_mode = (
+            "NAT" if deep_link.canonical_kind == TraceCanonicalKind.NAT_RULE else "FW"
+        )
+        if st.session_state.get("trace_mode") != linked_mode:
+            st.session_state["trace_mode"] = linked_mode
+    mode = st.segmented_control(
+        "Trace rule type",
+        ("FW", "NAT"),
+        required=True,
+        key="trace_mode",
+        on_change=clear_rule_link,
+    )
+
     snapshots = _load_mapped_snapshot_options()
-    if not snapshots:
+    previous = st.session_state.get("trace_selected_configuration")
+    if previous and all(item.source.id != previous.source.id for item in snapshots):
+        snapshots = [*snapshots, previous]
+    if mode == "NAT":
+        selected = select_nat_snapshot(
+            snapshots, deep_link, state_prefix="trace", label="Configuration"
+        )
+    elif snapshots:
+        selected = render_source_snapshot_selector(
+            snapshots,
+            linked_source_id=deep_link.source_snapshot_id if deep_link else None,
+            state_prefix="trace",
+            label="Configuration",
+        )
+    else:
         st.info("No mapped configurations yet. Upload and map a config first.")
         return
-
-    selected_snapshot = _render_snapshot_selector(snapshots, deep_link)
-    if selected_snapshot is None:
+    if selected is None:
         return
 
-    source_snapshot_id = UUID(selected_snapshot["source_snapshot_id"])
-    canonical_snapshot_id = UUID(selected_snapshot["canonical_snapshot_id"])
+    st.session_state["trace_selected_configuration"] = selected
+    source_snapshot_id = selected.source.id
+    canonical_snapshot_id = selected.canonical.id
     context = get_context()
     context.snapshot_id = source_snapshot_id
-    context.canonical_snapshot_id = canonical_snapshot_id
 
+    if mode == "NAT":
+        nat.render(
+            selected.canonical,
+            linked_id=deep_link.canonical_id if deep_link else None,
+            load_source_text=_load_source_text,
+        )
+        return
+    context.canonical_snapshot_id = canonical_snapshot_id
+    _render_fw(source_snapshot_id, canonical_snapshot_id, deep_link)
+
+
+def _render_fw(
+    source_snapshot_id: UUID,
+    canonical_snapshot_id: UUID,
+    deep_link: TraceDeepLink | None,
+) -> None:
     if deep_link and not _deep_link_matches_snapshot(
         deep_link,
         source_snapshot_id=source_snapshot_id,
@@ -163,82 +208,17 @@ def render() -> None:
 
 
 def _ensure_page_state() -> None:
-    st.session_state.setdefault("trace_selected_source_snapshot", None)
     st.session_state.setdefault("trace_rule_search", "")
     st.session_state.setdefault("trace_only_issues", False)
     st.session_state.setdefault("trace_selected_rule_id", None)
 
 
-@st.cache_data(ttl=30, show_spinner=False)
-def _cached_mapped_snapshot_options() -> list[dict[str, str]]:
-    result = run_async(
-        get_source_snapshots().execute(
-            GetSourceSnapshotsQuery(limit=SNAPSHOT_OPTIONS_LIMIT)
-        )
-    )
-    options: list[dict[str, str]] = []
-    for snapshot in result.snapshots:
-        latest = run_async(
-            get_latest_canonical_snapshot_for_source().execute(
-                GetLatestCanonicalSnapshotForSourceQuery(source_snapshot_id=snapshot.id)
-            )
-        )
-        if latest.snapshot is None:
-            continue
-        options.append(
-            {
-                "source_snapshot_id": str(snapshot.id),
-                "canonical_snapshot_id": str(latest.snapshot.id),
-                "source_name": snapshot.source_name or "Unknown source",
-                "file_name": snapshot.file_name or "Unknown file",
-                "created_at": snapshot.created_at.strftime("%Y-%m-%d %H:%M"),
-            }
-        )
-    return options
-
-
-def _load_mapped_snapshot_options() -> list[dict[str, str]]:
+def _load_mapped_snapshot_options() -> list[MappedSourceSnapshot]:
     try:
-        with st.spinner("Loading mapped configurations..."):
-            return _cached_mapped_snapshot_options()
+        return load_mapped_snapshots()
     except Exception as error:
         st.error(f"Failed to load mapped configurations: {error}")
         return []
-
-
-def _snapshot_label(option: dict[str, str]) -> str:
-    return f"{option['source_name']} · {option['file_name']} · {option['created_at']}"
-
-
-def _render_snapshot_selector(
-    snapshots: list[dict[str, str]],
-    deep_link: TraceDeepLink | None,
-) -> dict[str, str] | None:
-    options_by_id = {item["source_snapshot_id"]: item for item in snapshots}
-    option_ids = list(options_by_id)
-    context = get_context()
-    preferred = None
-    if deep_link and str(deep_link.source_snapshot_id) in options_by_id:
-        preferred = str(deep_link.source_snapshot_id)
-    elif context.snapshot_id and str(context.snapshot_id) in options_by_id:
-        preferred = str(context.snapshot_id)
-    elif st.session_state["trace_selected_source_snapshot"] in options_by_id:
-        preferred = st.session_state["trace_selected_source_snapshot"]
-    if preferred is None:
-        preferred = option_ids[0]
-
-    current = st.session_state.get("trace_snapshot_selector")
-    if current not in options_by_id or deep_link:
-        st.session_state["trace_snapshot_selector"] = preferred
-
-    selected_id = st.selectbox(
-        "Configuration",
-        options=option_ids,
-        key="trace_snapshot_selector",
-        format_func=lambda item_id: _snapshot_label(options_by_id[item_id]),
-    )
-    st.session_state["trace_selected_source_snapshot"] = selected_id
-    return options_by_id.get(selected_id)
 
 
 def _deep_link_matches_snapshot(
@@ -259,6 +239,9 @@ def _cached_trace_rows(canonical_snapshot_id: str) -> list[dict[str, Any]]:
         get_trace_for_canonical_snapshot().execute(
             GetTraceForCanonicalSnapshotQuery(
                 canonical_snapshot_id=UUID(canonical_snapshot_id),
+                canonical_kinds=tuple(
+                    kind for kind in TraceCanonicalKind if kind not in nat.NAT_KINDS
+                ),
                 limit=TRACE_FETCH_LIMIT,
                 offset=0,
             )
@@ -330,6 +313,7 @@ def _cached_canonical_issues(canonical_snapshot_id: str) -> list[dict[str, Any]]
         }
         for issue in result.issues
         if issue.issue_code not in LEGACY_ZONE_INFO_CODES
+        and issue.entity_type != "nat_rule"
     ]
 
 

@@ -4,7 +4,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from app.modules.settings.csp_profiles.domain.enums import CertificateBundleFormat
+from app.modules.settings.csp_profiles.domain.enums import (
+    CertificateBundleFormat,
+    CSPApiVersion,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +26,7 @@ class CSPProfileDTO:
     is_connectable: bool
     created_at: datetime
     updated_at: datetime
+    api_version: CSPApiVersion = CSPApiVersion.V1_7_6
 
 
 @dataclass(frozen=True, slots=True)

@@ -5,6 +5,12 @@ from functools import lru_cache
 from typing import Any
 
 from app.di.container import AppContainer, create_di_container
+from app.modules.canonical.application.nat_queries import (
+    GetCanonicalNatRuleSetsUseCase,
+    GetCanonicalNatRulesUseCase,
+    GetCanonicalNatRuleUseCase,
+    GetCanonicalNatStagesUseCase,
+)
 from app.modules.canonical.application.use_cases.get_canonical_issues import (
     GetCanonicalIssuesUseCase,
 )
@@ -14,8 +20,14 @@ from app.modules.canonical.application.use_cases.get_canonical_object import (
 from app.modules.canonical.application.use_cases.get_canonical_rule_scope import (
     GetCanonicalRuleScopeUseCase,
 )
+from app.modules.canonical.application.use_cases.get_canonical_snapshot import (
+    GetCanonicalSnapshotUseCase,
+)
 from app.modules.canonical.application.use_cases.get_latest_snapshot_for_source import (
     GetLatestCanonicalSnapshotForSourceUseCase,
+)
+from app.modules.canonical.nat.application.use_cases.get_nat_mapping_selection import (
+    GetNatMappingSelectionUseCase,
 )
 from app.modules.execute.application.use_cases.get_execute_plan_rules import (
     GetExecutePlanRulesUseCase,
@@ -29,6 +41,7 @@ from app.modules.execute.application.use_cases.prepare_execute_plan import (
 from app.modules.execute.application.use_cases.push_execute_plan_rules import (
     PushExecutePlanRulesUseCase,
 )
+from app.modules.execute.application.use_cases.push_nat_rules import PushNatRulesUseCase
 from app.modules.imports.application.use_cases.create_import_source import (
     CreateImportSourceUseCase,
 )
@@ -81,6 +94,19 @@ from app.modules.mapping.application.get_sdwan_targets import (
 from app.modules.mapping.application.get_sdwan_zones import GetSdwanZonesUseCase
 from app.modules.mapping.application.map_canonical_to_sdwan import (
     MapCanonicalToSdwanUseCase,
+)
+from app.modules.mapping.application.nat.edit_ports import (
+    EditNatRuleMappingUseCase,
+)
+from app.modules.mapping.application.nat.projection import (
+    GetNatMappingProjectionUseCase,
+)
+from app.modules.mapping.application.nat.scope import (
+    CreateNatMappingScopeUseCase,
+    GetNatMappingScopeUseCase,
+)
+from app.modules.mapping.application.nat.zones import (
+    AssignNatInterfaceZonesUseCase,
 )
 from app.modules.mapping.application.select_entity_candidate import (
     SelectEntityCandidateUseCase,
@@ -221,12 +247,36 @@ def get_source_snapshots() -> GetSourceSnapshotsUseCase:
     return get_container().imports_module().get_source_snapshots_use_case()
 
 
+def get_canonical_snapshot() -> GetCanonicalSnapshotUseCase:
+    return get_container().canonical_module().get_canonical_snapshot_use_case()
+
+
 def get_source_artifact() -> GetSourceArtifactUseCase:
     return get_container().imports_module().get_source_artifact_use_case()
 
 
 def get_canonical_rule_scope() -> GetCanonicalRuleScopeUseCase:
     return get_container().canonical_module().get_canonical_rule_scope_use_case()
+
+
+def get_canonical_nat_stages() -> GetCanonicalNatStagesUseCase:
+    return get_container().canonical_module().get_canonical_nat_stages_use_case()
+
+
+def get_canonical_nat_rule_sets() -> GetCanonicalNatRuleSetsUseCase:
+    return get_container().canonical_module().get_canonical_nat_rule_sets_use_case()
+
+
+def get_canonical_nat_rules() -> GetCanonicalNatRulesUseCase:
+    return get_container().canonical_module().get_canonical_nat_rules_use_case()
+
+
+def get_nat_mapping_selection() -> GetNatMappingSelectionUseCase:
+    return get_container().canonical_module().nat.get_mapping_selection_use_case()
+
+
+def get_canonical_nat_rule() -> GetCanonicalNatRuleUseCase:
+    return get_container().canonical_module().get_canonical_nat_rule_use_case()
 
 
 def get_canonical_object() -> GetCanonicalObjectUseCase:
@@ -249,6 +299,26 @@ def get_latest_canonical_snapshot_for_source() -> (
     GetLatestCanonicalSnapshotForSourceUseCase
 ):
     return get_container().canonical_module().get_latest_snapshot_for_source_use_case()
+
+
+def get_create_nat_mapping_scope() -> CreateNatMappingScopeUseCase:
+    return get_container().mapping_module().create_nat_mapping_scope_use_case()
+
+
+def get_nat_mapping_scope() -> GetNatMappingScopeUseCase:
+    return get_container().mapping_module().get_nat_mapping_scope_use_case()
+
+
+def get_nat_mapping_projection() -> GetNatMappingProjectionUseCase:
+    return get_container().mapping_module().get_nat_mapping_projection_use_case()
+
+
+def get_assign_nat_interface_zones() -> AssignNatInterfaceZonesUseCase:
+    return get_container().mapping_module().assign_nat_interface_zones_use_case()
+
+
+def get_edit_nat_rule_mapping() -> EditNatRuleMappingUseCase:
+    return get_container().mapping_module().edit_nat_rule_mapping_use_case()
 
 
 def get_mapping_scope() -> GetMappingScopeUseCase:
@@ -382,6 +452,10 @@ def get_prepare_execute_plan() -> PrepareExecutePlanUseCase:
 
 def get_push_execute_plan_rules() -> PushExecutePlanRulesUseCase:
     return get_container().execute_module().push_execute_plan_rules_use_case()
+
+
+def get_push_nat_rules() -> PushNatRulesUseCase:
+    return get_container().execute_module().push_nat_rules_use_case()
 
 
 def get_execute_plan_rules() -> GetExecutePlanRulesUseCase:

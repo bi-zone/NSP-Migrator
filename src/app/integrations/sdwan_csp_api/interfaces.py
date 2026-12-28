@@ -1,6 +1,8 @@
+from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Protocol, TypeAlias
+from typing import Any, Literal, Protocol, TypeAlias
 
+from app.infrastructure.interfaces.http_requester import RawHttpResponse
 from app.integrations.sdwan_csp_api.schemas import (
     AddrObjectResponse,
     ApplyCommitResultResponse,
@@ -11,12 +13,14 @@ from app.integrations.sdwan_csp_api.schemas import (
     CreatePolicyRequest,
     DeviceObjectResponse,
     LoginResponse,
+    NatPolicyResponse,
     NetworkResponse,
     PolicyResponse,
     ServiceCreateRequest,
     ServiceResponse,
     ZoneResponse,
 )
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 
 SDWANCspHttpJsonPrimitive: TypeAlias = str | int | float | bool | None
 SDWANCspHttpJsonValue: TypeAlias = (
@@ -26,12 +30,21 @@ SDWANCspHttpJsonValue: TypeAlias = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class BulkPolicyCreateResponse:
+    ids: list[int]
+    raw: RawHttpResponse
+
+
 class SDWANHttpMethod(StrEnum):
     GET = "GET"
     POST = "POST"
 
 
 class ISDWANCspHttpClient(Protocol):
+    @property
+    def api_version(self) -> CSPApiVersion: ...
+
     async def login(self) -> LoginResponse: ...
 
     @property
@@ -88,17 +101,6 @@ class ISDWANCspHttpClient(Protocol):
         parents_ids: list[int] | None = None,
     ) -> list[AddrObjectResponse]: ...
 
-    async def get_addr_objects_list(
-        self,
-        limit: int | None = None,
-        without_parents: bool = False,
-    ) -> list[AddrObjectResponse]: ...
-
-    async def get_addr_objects_by_ids(
-        self,
-        ids: list[int],
-    ) -> list[AddrObjectResponse]: ...
-
     async def get_networks(
         self,
         network_ids: list[str] | None = None,
@@ -123,6 +125,16 @@ class ISDWANCspHttpClient(Protocol):
     ) -> list[PolicyResponse]: ...
 
     async def create_policy(self, payload: CreatePolicyRequest) -> int: ...
+
+    async def create_policies_bulk(
+        self,
+        kind: Literal["fw", "nat"],
+        payloads: list[dict[str, SDWANCspHttpJsonValue]],
+    ) -> BulkPolicyCreateResponse: ...
+
+    async def get_nat_policies(
+        self, target_id: str
+    ) -> tuple[list[str], list[NatPolicyResponse]]: ...
 
     async def get_policies_by_ids(
         self,

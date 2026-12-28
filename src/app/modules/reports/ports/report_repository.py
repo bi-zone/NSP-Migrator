@@ -7,7 +7,7 @@ from uuid import UUID
 from app.core.querying import Pagination, SortDirection, Sorting
 from app.infrastructure.interfaces.db import IAsyncRepository
 from app.modules.reports.domain.entities import Report, ReportRule
-from app.modules.reports.domain.enums import ReportRuleMigrationResult
+from app.modules.reports.domain.enums import ReportKind, ReportRuleMigrationResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +42,7 @@ class ReportHeaderFilters:
     csp_profile_id: UUID | None = None
     vpc_id: str | None = None
     target_ids: tuple[str, ...] = field(default_factory=tuple)
+    kind: ReportKind | None = None
 
     def normalized_search_by_name(self) -> str | None:
         """Return a trimmed title search or omit a blank value."""
@@ -81,6 +82,8 @@ class ReportsRepositoryPort(IAsyncRepository[Report, UUID], Protocol):
     """Persistence seam for the Report aggregate and its header listing."""
 
     async def save_report(self, report: Report) -> Report: ...
+
+    async def save_report_once(self, report: Report) -> None: ...
 
     async def get_report_by_id(self, report_id: UUID) -> Report | None: ...
 

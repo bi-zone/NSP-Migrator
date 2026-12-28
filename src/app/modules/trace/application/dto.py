@@ -63,8 +63,10 @@ class TraceRecordDTO:
 class GetTraceForCanonicalSnapshotQuery:
     canonical_snapshot_id: UUID
     canonical_kind: TraceCanonicalKind | None = None
-    limit: int = 1000
+    limit: int | None = 1000
     offset: int = 0
+    canonical_kinds: tuple[TraceCanonicalKind, ...] | None = None
+    entity_ids: tuple[UUID, ...] | None = None
 
 
 @dataclass(slots=True)

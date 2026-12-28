@@ -5,11 +5,13 @@ from uuid import UUID, uuid4
 
 from app.modules.common.domain.utils import get_utc_now
 from app.modules.reports.domain.enums import (
+    ReportKind,
     ReportRuleAction,
     ReportRuleMigrationResult,
 )
 from app.modules.reports.domain.exceptions import ReportsModuleDomainValidationError
 from app.modules.reports.domain.value_objects import (
+    NatReportDetails,
     ReportEnvironmentSnapshot,
     ReportRuleSnapshot,
 )
@@ -22,7 +24,7 @@ class ReportRule:
     id: UUID
     report_id: UUID
     policy_name: str
-    action: ReportRuleAction
+    action: ReportRuleAction | None
     priority: int
     src_zone_names: tuple[str, ...]
     dst_zone_names: tuple[str, ...]
@@ -31,6 +33,13 @@ class ReportRule:
     service_values: tuple[str, ...]
     migration_result: ReportRuleMigrationResult
     reason: str
+    nat_details: NatReportDetails | None = None
+
+    def __post_init__(self) -> None:
+        if (self.action is None) == (self.nat_details is None):
+            raise ReportsModuleDomainValidationError(
+                "A report rule must have either a FW action or NAT details"
+            )
 
     @classmethod
     def create(cls, *, report_id: UUID, snapshot: ReportRuleSnapshot) -> Self:
@@ -47,6 +56,7 @@ class ReportRule:
             service_values=snapshot.service_values,
             migration_result=snapshot.migration_result,
             reason=snapshot.reason,
+            nat_details=snapshot.nat_details,
         )
 
 
@@ -61,6 +71,16 @@ class Report:
     commit_id: int | None
     environment: ReportEnvironmentSnapshot
     rules: tuple[ReportRule, ...] | None = None
+    kind: ReportKind = ReportKind.FW
+
+    def __post_init__(self) -> None:
+        if self.rules and any(
+            (rule.nat_details is not None) != (self.kind == ReportKind.NAT)
+            for rule in self.rules
+        ):
+            raise ReportsModuleDomainValidationError(
+                "Report rules must match the report kind"
+            )
 
     @classmethod
     def create(
@@ -71,6 +91,8 @@ class Report:
         environment: ReportEnvironmentSnapshot,
         rule_snapshots: tuple[ReportRuleSnapshot, ...],
         commit_id: int | None = None,
+        kind: ReportKind = ReportKind.FW,
+        report_id: UUID | None = None,
     ) -> Self:
         if not scope_title.strip():
             raise ReportsModuleDomainValidationError("scope_title must not be blank")
@@ -79,11 +101,12 @@ class Report:
                 "report must contain at least one rule"
             )
 
-        report_id = uuid4()
+        report_id = report_id or uuid4()
         created_at = get_utc_now()
         normalized_scope_title = scope_title.strip()
         return cls(
             id=report_id,
+            kind=kind,
             title=_build_title(
                 scope_title=normalized_scope_title,
                 created_at=created_at,

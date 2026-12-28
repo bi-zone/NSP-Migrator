@@ -176,6 +176,7 @@ class SdwanDeviceObject:
     name: str
     type: SdwanDeviceObjectType
     cpe_id: str | None
+    is_cluster: bool = False
 
     def __post_init__(self):
 

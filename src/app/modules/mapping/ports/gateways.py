@@ -1,4 +1,5 @@
 from contextlib import AbstractAsyncContextManager
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
@@ -18,6 +19,8 @@ from app.modules.mapping.domain.value_objects import (
 
 
 class MappingSDWANGatewayPort(Protocol):
+    def require_nat_support(self) -> None: ...
+
     """Порт, которым пользуется бизнес‑логика mapping модуля."""
 
     async def health_check(self) -> None: ...
@@ -60,4 +63,6 @@ class MappingSDWANGatewayProviderPort(Protocol):
         self,
         profile_id: UUID,
         vpc_id: str,
+        *,
+        scope_created_at: datetime | None = None,
     ) -> AbstractAsyncContextManager[MappingSDWANGatewayPort]: ...

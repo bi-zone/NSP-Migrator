@@ -13,6 +13,7 @@ class SessionContext:
     snapshot_id: UUID | None = None
     canonical_snapshot_id: UUID | None = None
     mapping_scope_id: UUID | None = None
+    nat_mapping_scope_id: UUID | None = None
     execute_plan_id: UUID | None = None
     selected_canonical_rule_ids: list[str] | None = None
     migration_name: str | None = None

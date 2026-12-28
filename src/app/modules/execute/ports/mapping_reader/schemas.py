@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -36,3 +37,4 @@ class MappingScopeData:
     sdwan_target_id: str
     rules_priority: SdwanRulePriority
     catalog_fingerprint: str
+    created_at: datetime | None = None

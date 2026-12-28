@@ -21,8 +21,16 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from app.modules.reports.application.nat_display import (
+    format_nat_rewrite,
+    format_related_nat_policy,
+)
 from app.modules.reports.domain.entities import Report, ReportRule
-from app.modules.reports.domain.enums import ReportRuleMigrationResult
+from app.modules.reports.domain.enums import (
+    FW_MIGRATION_RESULTS,
+    ReportKind,
+    ReportRuleMigrationResult,
+)
 from app.modules.reports.ports.csp_profile_headers_reader import CSPProfileHeaderDTO
 
 
@@ -42,14 +50,15 @@ class ReportPdfBuilder:
             bottomMargin=10 * mm,
         )
         rules = report.rules or ()
+        is_nat = report.kind == ReportKind.NAT
         story = [
             Paragraph(escape(report.title), _title_style()),
             Spacer(1, 4 * mm),
             _metadata_table(report=report, csp_profile=csp_profile),
             Spacer(1, 4 * mm),
-            Paragraph(_summary_text(rules), _summary_style()),
+            Paragraph(_summary_text(rules, is_nat=is_nat), _summary_style()),
             Spacer(1, 3 * mm),
-            _rules_table(rules),
+            _rules_table(rules, is_nat=is_nat),
         ]
         document.build(story)
         return output.getvalue()
@@ -92,7 +101,7 @@ def _metadata_table(
     report: Report,
     csp_profile: CSPProfileHeaderDTO,
 ) -> Table:
-    rows = (
+    rows: tuple[tuple[str, str, str, str], ...] = (
         (
             "Created at (UTC)",
             report.created_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),
@@ -106,6 +115,15 @@ def _metadata_table(
             f"{report.environment.target_name} / {report.environment.target_id}",
         ),
     )
+    if report.kind == ReportKind.NAT:
+        rows += (
+            (
+                "Type",
+                "NAT",
+                "Commit ID",
+                str(report.commit_id) if report.commit_id is not None else "—",
+            ),
+        )
     table = Table(
         [[_paragraph(value, _body_style()) for value in row] for row in rows],
         colWidths=(28 * mm, 103 * mm, 28 * mm, 98 * mm),
@@ -127,27 +145,30 @@ def _metadata_table(
     return table
 
 
-def _summary_text(rules: tuple[ReportRule, ...]) -> str:
+def _summary_text(rules: tuple[ReportRule, ...], *, is_nat: bool = False) -> str:
     counts = Counter(rule.migration_result for rule in rules)
-    result_counts = ", ".join(
-        f"{result.value}: {counts[result]}" for result in ReportRuleMigrationResult
-    )
+    results = tuple(ReportRuleMigrationResult) if is_nat else FW_MIGRATION_RESULTS
+    result_counts = ", ".join(f"{result.value}: {counts[result]}" for result in results)
     return f"Policies: {len(rules)} | {result_counts}"
 
 
-def _rules_table(rules: tuple[ReportRule, ...]) -> LongTable:
+def _rules_table(rules: tuple[ReportRule, ...], *, is_nat: bool = False) -> LongTable:
     rows = [
         (
-            "Priority",
-            "Policy / action",
+            "Position" if is_nat else "Priority",
+            "Policy / NAT" if is_nat else "Policy / action",
             "Source",
             "Destination",
             "Services",
+            *(("Translations",) if is_nat else ()),
             "Result",
             "Reason",
         ),
         *(_rule_row(rule) for rule in rules),
     ]
+    widths = (
+        (15, 37, 35, 35, 26, 45, 22, 42) if is_nat else (16, 34, 47, 47, 32, 24, 57)
+    )
     table = LongTable(
         [
             [
@@ -156,7 +177,8 @@ def _rules_table(rules: tuple[ReportRule, ...]) -> LongTable:
             ]
             for row in rows
         ],
-        colWidths=(16 * mm, 34 * mm, 47 * mm, 47 * mm, 32 * mm, 24 * mm, 57 * mm),
+        colWidths=tuple(width * mm for width in widths),
+        splitInRow=int(is_nat),
         repeatRows=1,
     )
     table.setStyle(
@@ -166,7 +188,7 @@ def _rules_table(rules: tuple[ReportRule, ...]) -> LongTable:
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E6E6E6")),
                 ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
                 ("ALIGN", (0, 0), (0, -1), "RIGHT"),
-                ("ALIGN", (5, 0), (5, -1), "CENTER"),
+                ("ALIGN", (-2, 0), (-2, -1), "CENTER"),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 3),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 3),
@@ -179,14 +201,31 @@ def _rules_table(rules: tuple[ReportRule, ...]) -> LongTable:
 
 
 def _rule_row(rule: ReportRule) -> tuple[str | Paragraph, ...]:
+    policy = escape(rule.policy_name)
+    reason = rule.reason
+    translations: tuple[str, ...] = ()
+    if (details := rule.nat_details) is not None:
+        active = "Active" if details.active else "Inactive"
+        policy += f"<br/><b>{escape(details.nat_type or '-')}</b>"
+        policy += f"<br/>{escape(details.placement.upper())} · {active}"
+        translations = (
+            f"SNAT: {format_nat_rewrite(details.snat)}\n"
+            f"DNAT: {format_nat_rewrite(details.dnat)}",
+        )
+        if related := format_related_nat_policy(details):
+            if related != reason:
+                reason = f"{reason}\n{related}".strip()
+    elif rule.action is not None:
+        policy += f"<br/><b>{escape(rule.action.value)}</b>"
     return (
         str(rule.priority),
-        Paragraph(f"{rule.policy_name}<br/><b>{rule.action.value}</b>", _body_style()),
+        Paragraph(policy, _body_style()),
         _endpoint_paragraph(rule.src_zone_names, rule.src_addr_values),
         _endpoint_paragraph(rule.dst_zone_names, rule.dst_addr_values),
         _values(rule.service_values),
+        *translations,
         rule.migration_result.value,
-        rule.reason,
+        reason,
     )
 
 

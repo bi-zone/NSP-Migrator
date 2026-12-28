@@ -9,6 +9,7 @@ from app.modules.canonical.domain import CanonicalObject, ObjectFamily, ObjectKi
 from app.modules.imports.cisco_asa.adapters.normalizer.addresses import (
     _AddressNormalizationMixin,
 )
+from app.modules.imports.cisco_asa.adapters.normalizer.nat import materialize_nat
 from app.modules.imports.cisco_asa.adapters.normalizer.rules import (
     _RuleNormalizationMixin,
 )
@@ -32,7 +33,7 @@ class CiscoAsaNormalizerAdapter(
         self,
         *,
         normalizer_code: str = "cisco_asa",
-        normalizer_version: str = "0.2",
+        normalizer_version: str = "0.3",
     ) -> None:
         """Initialize CiscoAsaNormalizerAdapter dependencies and runtime options.
 
@@ -85,7 +86,9 @@ class CiscoAsaNormalizerAdapter(
         self._materialize_protocol_group_members(parsed, state)
         self._materialize_rules(parsed, state)
 
+        nat = materialize_nat(parsed, state)
         canonical_cmd = SaveCanonicalSnapshotCommand(
+            nat=nat,
             source_snapshot_id=source_snapshot_id,
             normalizer_code=self._code,
             normalizer_version=self._version,

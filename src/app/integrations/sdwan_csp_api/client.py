@@ -1,7 +1,8 @@
 import asyncio
+import json
 import logging
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -13,12 +14,14 @@ from app.infrastructure.interfaces.http_requester import (
     IAsyncHttpRequester,
 )
 from app.integrations.sdwan_csp_api.exceptions import (
+    SDWANCspBulkUnconfirmedError,
     SDWANCspHttpAuthError,
     SDWANCspHttpConnectionError,
     SDWANCspHttpError,
     SDWANCspHttpResponseError,
 )
 from app.integrations.sdwan_csp_api.interfaces import (
+    BulkPolicyCreateResponse,
     ISDWANCspHttpClient,
     SDWANCspHttpJsonValue,
     SDWANHttpMethod,
@@ -34,8 +37,12 @@ from app.integrations.sdwan_csp_api.schemas import (
     CreateAddrObjectRequest,
     CreatePolicyRequest,
     DeviceObjectResponse,
+    FwPoliciesV26Response,
+    FwPolicyV26Response,
     LoginRequest,
     LoginResponse,
+    NatPoliciesResponse,
+    NatPolicyResponse,
     NetworkResponse,
     NetworksResponse,
     PoliciesResponse,
@@ -46,6 +53,7 @@ from app.integrations.sdwan_csp_api.schemas import (
     ZoneResponse,
     ZonesResponse,
 )
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +74,8 @@ class SDWANCspHttpClientEndpoints(StrEnum):
     CPE = "/ac/v1/cpes"
     DEVICE_OBJECTS = "/ac/v1/device_objects"
     POLICIES = "/so/v2/policies"
+    FW_POLICIES = "/so/v2/policies/fw"
+    NAT_POLICIES = "/so/v2/policies/nat"
 
 
 YAQL_FILTERS_LIMIT = 50
@@ -89,7 +99,9 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
         password: str,
         vpc_id: str | None,
         requester: IAsyncHttpRequester,
+        api_version: CSPApiVersion = CSPApiVersion.V1_7_6,
     ) -> None:
+        self._api_version = api_version
         self._base_url = base_url.rstrip("/")
         self._username = username
         self._password = password
@@ -98,6 +110,14 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
         self._token: str | None = None
         self._auth_data: LoginResponse | None = None
         self._auth_lock = asyncio.Lock()
+
+    @property
+    def api_version(self) -> CSPApiVersion:
+        return self._api_version
+
+    def _require_bulk_version(self) -> None:
+        if self.api_version != CSPApiVersion.V26_2_0:
+            raise SDWANCspHttpResponseError("Bulk FW and NAT require CSP API 26.2.0")
 
     # -- Internal Tools
     async def _get_auth_headers(self) -> dict[str, str]:
@@ -122,6 +142,10 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
                 json=payload.model_dump(exclude_none=True),
             )
         except HttpResponseStatusError as exc:
+            # [FW-PREPARE-DEBUG]
+            self._log_request_failure(
+                SDWANHttpMethod.POST, SDWANCspHttpClientEndpoints.LOGIN, exc
+            )
             body = (exc.response_body or "").strip().replace("\n", " ")
             if len(body) > 300:
                 body = f"{body[:300]}..."
@@ -131,6 +155,10 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
                 detail = f"{detail} body={body!r}"
             raise SDWANCspHttpAuthError(f"Login to SD-WAN API failed:{detail}") from exc
         except (HttpRequestTransportError, HttpRequestTimeoutError) as exc:
+            # [FW-PREPARE-DEBUG]
+            self._log_request_failure(
+                SDWANHttpMethod.POST, SDWANCspHttpClientEndpoints.LOGIN, exc
+            )
             raise SDWANCspHttpConnectionError(
                 "Network error while logging in to SD-WAN API"
             ) from exc
@@ -182,6 +210,8 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
                 json=json,
             )
         except HttpResponseStatusError as exc:
+            # [FW-PREPARE-DEBUG]
+            self._log_request_failure(method, path, exc)
             if exc.status_code in (401, 403):
                 self._token = None
                 raise SDWANCspHttpAuthError(
@@ -191,9 +221,30 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
                 f"SD-WAN API request failed with status {exc.status_code}: {exc.response_body}"
             ) from exc
         except (HttpRequestTransportError, HttpRequestTimeoutError) as exc:
+            # [FW-PREPARE-DEBUG]
+            self._log_request_failure(method, path, exc)
             raise SDWANCspHttpConnectionError(
                 "Network error while calling SD-WAN API"
             ) from exc
+
+    # [FW-PREPARE-DEBUG] Temporary CSP diagnostics. Log no query, headers, or body.
+    def _log_request_failure(
+        self,
+        method: SDWANHttpMethod,
+        path: str,
+        error: HttpResponseStatusError
+        | HttpRequestTransportError
+        | HttpRequestTimeoutError,
+    ) -> None:
+        logger.warning(
+            "[FW-PREPARE-DEBUG] api_version=%s vpc_id=%s method=%s path=%s status=%s error=%s",
+            self.api_version,
+            self._vpc_id,
+            method,
+            path.partition("?")[0],
+            error.status_code if isinstance(error, HttpResponseStatusError) else "-",
+            type(error).__name__,
+        )
 
     # -- API methods
     async def _request_make_commit(
@@ -586,7 +637,7 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
         response = await self.authorized_request(
             method=SDWANHttpMethod.POST,
             path=SDWANCspHttpClientEndpoints.ADDR_OBJECTS,
-            json=[p.model_dump(mode="json") for p in payloads],
+            json=[p.model_dump(mode="json", by_alias=True) for p in payloads],
         )
         return response  # type: ignore
 
@@ -633,7 +684,7 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
         parents: list[str] | None = None,
         query: str | None = None,
         cursor: str | None = None,
-    ) -> PoliciesResponse:
+    ) -> PoliciesResponse | FwPoliciesV26Response:
         """Fetch a single policies page."""
         params: dict[str, bool | str | int] = {
             "with_null_policy": False,
@@ -647,17 +698,27 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
         if query is not None:
             params["query"] = query
 
+        is_v26 = self.api_version == CSPApiVersion.V26_2_0
+        path = (
+            SDWANCspHttpClientEndpoints.FW_POLICIES
+            if is_v26
+            else SDWANCspHttpClientEndpoints.POLICIES
+        )
         response = await self.authorized_request(
             method=SDWANHttpMethod.GET,
-            path=SDWANCspHttpClientEndpoints.POLICIES,
+            path=path,
             params=params,
         )
 
         try:
-            return PoliciesResponse.model_validate(response)
+            schema = FwPoliciesV26Response if is_v26 else PoliciesResponse
+            return schema.model_validate(response)
         except ValidationError as exc:
+            details = exc.json(
+                include_input=False, include_context=False, include_url=False
+            )
             raise SDWANCspHttpResponseError(
-                f"Invalid policies response schema: {exc}"
+                f"Invalid FW policies response schema for CSP {self.api_version}: {details}"
             ) from exc
 
     async def _fetch_all_policies(
@@ -668,13 +729,14 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
     ) -> list[PolicyResponse]:
         """Fetch all policies by sequentially following pagination cursors."""
         policies: list[PolicyResponse] = []
+        received_rows = 0
 
         _cursor: str | None = None
         _expected_total: int | None = None
         _seen_cursors: set[str] = set()
 
         while True:
-            response: PoliciesResponse = await self._fetch_policies_page(
+            response = await self._fetch_policies_page(
                 parents=parents,
                 query=query,
                 cursor=_cursor,
@@ -688,7 +750,15 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
                     f"expected {_expected_total}, got {response.meta.total}"
                 )
 
-            policies.extend(response.data)
+            received_rows += len(response.data)
+            if isinstance(response, FwPoliciesV26Response):
+                policies.extend(
+                    row.to_policy_response()
+                    for row in response.data
+                    if isinstance(row, FwPolicyV26Response)
+                )
+            else:
+                policies.extend(response.data)
 
             next_cursor: str | None = response.meta.next_page
             if next_cursor is None:
@@ -702,10 +772,10 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
             _seen_cursors.add(next_cursor)
             _cursor = next_cursor
 
-        if _expected_total is not None and len(policies) != _expected_total:
+        if _expected_total is not None and received_rows != _expected_total:
             raise SDWANCspHttpResponseError(
                 "Incomplete policies response: "
-                f"expected {_expected_total}, got {len(policies)}"
+                f"expected {_expected_total}, got {received_rows}"
             )
 
         return policies
@@ -790,3 +860,110 @@ class SDWANCspHttpClient(ISDWANCspHttpClient):
             json=payload.model_dump(mode="json"),
         )
         return response  # type: ignore
+
+    async def create_policies_bulk(
+        self,
+        kind: Literal["fw", "nat"],
+        payloads: list[dict[str, SDWANCspHttpJsonValue]],
+    ) -> BulkPolicyCreateResponse:
+        """Decode the expected 26.2.0 response of one ID per submitted policy."""
+        self._require_bulk_version()
+        if not payloads:
+            raise ValueError("At least one policy is required for bulk create")
+        path = (
+            SDWANCspHttpClientEndpoints.FW_POLICIES
+            if kind == "fw"
+            else SDWANCspHttpClientEndpoints.NAT_POLICIES
+        )
+        headers = await self._get_auth_headers()
+        not_confirmed = (
+            "CSP bulk creation was not confirmed. Review changes in CSP "
+            "before preparing a new plan."
+        )
+        try:
+            response = await self._requester.request_raw(
+                HttpMethod.POST,
+                f"{self._base_url}{path}",
+                headers=headers,
+                json=[*payloads],
+            )
+        except (HttpRequestTransportError, HttpRequestTimeoutError) as exc:
+            raise SDWANCspBulkUnconfirmedError(not_confirmed) from exc
+        if response.status_code in (401, 403):
+            self._token = None
+            raise SDWANCspHttpAuthError(
+                f"CSP bulk creation was rejected (HTTP {response.status_code})."
+            )
+        if not 200 <= response.status_code < 300:
+            raise SDWANCspBulkUnconfirmedError(
+                f"{not_confirmed} CSP returned HTTP {response.status_code}.", response
+            )
+        try:
+            ids = json.loads(response.body)
+        except json.JSONDecodeError as exc:
+            raise SDWANCspBulkUnconfirmedError(not_confirmed, response) from exc
+        if (
+            not isinstance(ids, list)
+            or len(ids) != len(payloads)
+            or any(type(policy_id) is not int for policy_id in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            raise SDWANCspBulkUnconfirmedError(not_confirmed, response)
+        return BulkPolicyCreateResponse(ids, response)
+
+    async def get_nat_policies(
+        self, target_id: str
+    ) -> tuple[list[str], list[NatPolicyResponse]]:
+        self._require_bulk_version()
+        targets = await self.get_device_objects(dev_obj_id=target_id)
+        if not targets:
+            raise SDWANCspHttpError(f"Device object {target_id!r} was not found")
+        parents = list(dict.fromkeys([*targets[0].parent_dev_obj_ids, target_id]))
+        return parents, await self._fetch_nat_policies(parents)
+
+    async def _fetch_nat_policies(self, parents: list[str]) -> list[NatPolicyResponse]:
+        params: dict[str, Any] = {"limit": 30, "parents": ", ".join(parents)}
+        policies: dict[int, NatPolicyResponse] = {}
+        seen_cursors: set[str] = set()
+        expected_total: int | None = None
+        count = 0
+
+        while True:
+            page = await self._fetch_nat_policies_page(params)
+
+            if expected_total is None:
+                expected_total = page.meta.total
+            if expected_total != page.meta.total:
+                raise SDWANCspHttpResponseError(
+                    "NAT policies changed during pagination"
+                )
+            count += len(page.data)
+            for row in page.data:
+                if isinstance(row, NatPolicyResponse):
+                    if row.policy_id in policies:
+                        raise SDWANCspHttpResponseError("Duplicate NAT policy in list")
+                    policies[row.policy_id] = row
+            cursor = page.meta.next_page
+            if cursor is None:
+                break
+            if cursor in seen_cursors:
+                raise SDWANCspHttpResponseError("Repeated NAT policies cursor")
+            seen_cursors.add(cursor)
+            params["cursor"] = cursor
+
+        if count != expected_total:
+            raise SDWANCspHttpResponseError("Incomplete NAT policies response")
+        return list(policies.values())
+
+    async def _fetch_nat_policies_page(
+        self, params: dict[str, Any]
+    ) -> NatPoliciesResponse:
+        response = await self.authorized_request(
+            method=SDWANHttpMethod.GET,
+            path=SDWANCspHttpClientEndpoints.NAT_POLICIES,
+            params=params.copy(),
+        )
+        try:
+            return NatPoliciesResponse.model_validate(response)
+        except ValidationError as exc:
+            raise SDWANCspHttpResponseError("Invalid NAT policies response") from exc

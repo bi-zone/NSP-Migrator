@@ -234,7 +234,7 @@ def _render_mapping_detail_section(
         except Exception as error:
             st.warning(f"Failed to load canonical source details: {error}")
 
-    _render_selected_mapping_result_editor(
+    render_selected_mapping_result_editor(
         details=selected_result_details,
         section=section,
         canonical_evidence=canonical_evidence,
@@ -424,7 +424,7 @@ def _style_mapped_entities_dataframe(
     return df.style.apply(apply_row_style, axis=1)
 
 
-def _render_selected_mapping_result_editor(
+def render_selected_mapping_result_editor(
     *,
     details: MappingEntityResultDetailsDTO,
     section: MappingDetailSectionConfig,

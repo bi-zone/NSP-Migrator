@@ -41,6 +41,7 @@ class SDWANClientFactory:
             password=credentials.password or "",
             vpc_id=vpc_id,
             requester=requester,
+            api_version=profile.api_version,
         )
 
     @staticmethod

@@ -12,7 +12,10 @@ from app.core.config import settings
 from app.infrastructure.db.base import Base
 
 # -- Canonical module models
+from app.modules.canonical.adapters.db.interface_model import *  # noqa: F403
 from app.modules.canonical.adapters.db.models import *  # noqa: F403
+from app.modules.canonical.nat.adapters.db.rule_models import *  # noqa: F403
+from app.modules.canonical.nat.adapters.db.stage_models import *  # noqa: F403
 
 # -- Imports module models
 from app.modules.imports.adapters.db.models import *  # noqa: F403

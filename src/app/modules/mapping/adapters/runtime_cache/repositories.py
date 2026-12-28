@@ -12,9 +12,11 @@ from app.modules.mapping.domain.enums import (
     MappingEntityType,
     MappingResultStatus,
 )
+from app.modules.mapping.domain.nat_scope import NatMappingScope
 from app.modules.mapping.ports.repositories import MappingRepositoryPort
 
 _MAPPING_SCOPE_NAMESPACE = "mapping.scope"
+NAT_SCOPE_NAMESPACE = "mapping.nat_scope"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,8 +36,16 @@ class RuntimeCacheMappingRepository(MappingRepositoryPort):
     the same port can later be backed by async storage without changing callers.
     """
 
-    def __init__(self, cache_store: RuntimeCacheStorePort) -> None:
+    def __init__(
+        self,
+        cache_store: RuntimeCacheStorePort,
+        *,
+        namespace: str = _MAPPING_SCOPE_NAMESPACE,
+        include_nat: bool = False,
+    ) -> None:
         self._cache_store = cache_store
+        self._namespace = namespace
+        self._include_nat = include_nat
 
     def _require_scope_entry(self, scope_id: UUID) -> _MappingScopeCacheEntry:
         entry = self._get_scope_entry(scope_id, touch=True)
@@ -49,24 +59,27 @@ class RuntimeCacheMappingRepository(MappingRepositoryPort):
         *,
         touch: bool,
     ) -> _MappingScopeCacheEntry | None:
-        return self._cache_store.get(
-            _MAPPING_SCOPE_NAMESPACE,
-            scope_id,
-            touch=touch,
+        entry: _MappingScopeCacheEntry | None = self._cache_store.get(
+            self._namespace, scope_id, touch=touch
         )
+        if entry is None and self._include_nat:
+            entry = self._cache_store.get(NAT_SCOPE_NAMESPACE, scope_id, touch=touch)
+        return entry
 
     def _set_scope_entry(self, scope_id: UUID, entry: _MappingScopeCacheEntry) -> None:
         self._cache_store.set(
-            _MAPPING_SCOPE_NAMESPACE,
+            NAT_SCOPE_NAMESPACE
+            if isinstance(entry.scope, NatMappingScope)
+            else self._namespace,
             scope_id,
             entry,
         )
 
     def _iter_scope_entries(self, *, touch: bool) -> list[_MappingScopeCacheEntry]:
         entries = []
-        for key in self._cache_store.keys(_MAPPING_SCOPE_NAMESPACE):
+        for key in self._cache_store.keys(self._namespace):
             entry = self._cache_store.get(
-                _MAPPING_SCOPE_NAMESPACE,
+                self._namespace,
                 key,
                 touch=touch,
             )

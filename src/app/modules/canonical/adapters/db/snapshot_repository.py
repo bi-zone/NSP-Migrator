@@ -26,8 +26,10 @@ class SQLAlchemyCanonicalSnapshotRepository(
 
     async def save(self, snapshot: CanonicalSnapshot) -> None:
         """Insert or update snapshot header row."""
-        self.session.add(mappers.snapshot_to_model(snapshot))
-        await self.session.flush()
+        # A conflicting header must not invalidate the enclosing import transaction.
+        async with self.session.begin_nested():
+            self.session.add(mappers.snapshot_to_model(snapshot))
+            await self.session.flush()
 
     async def save_issues(self, issues: list[CanonicalIssue]) -> None:
         """Bulk insert normalizer issues after graph write."""

@@ -72,6 +72,7 @@ class SQLAlchemyCSPProfileRepository(CSPProfileRepositoryPort):
                 name=profile.name,
                 base_url=profile.base_url,
                 username=profile.username,
+                api_version=profile.api_version,
                 updated_at=profile.updated_at,
             )
         )

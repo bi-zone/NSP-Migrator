@@ -107,7 +107,7 @@ class _GatewayProviderStub:
         self._gateway = gateway
 
     @asynccontextmanager
-    async def acquire(self, profile_id, vpc_id):  # type: ignore[no-untyped-def]
+    async def acquire(self, profile_id, vpc_id, *, scope_created_at=None):  # type: ignore[no-untyped-def]
         yield self._gateway
 
 

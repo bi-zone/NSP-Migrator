@@ -495,7 +495,7 @@ class DeviceObjectResponse(BaseModel):
     is_global: bool
     cpe: CPEInfoResponse | None  # None for group
     cconf: CConfInfoResponse | None  # None for group
-    cpe_cluster: list[Any]
+    cpe_cluster: list[Any] | None
 
 
 # --
@@ -518,8 +518,7 @@ class AmbiguousReason(BaseModel):
     meta: dict
 
 
-class PolicyResponse(BaseModel):
-    type: Literal["policy"]  # ignore null_policy
+class _PolicyFields(BaseModel):
     policy_id: int
     parents: list[DeviceObjectId]
     order: str
@@ -535,12 +534,6 @@ class PolicyResponse(BaseModel):
     ambiguous_reason: AmbiguousReason | None
     created_at: str
     updated_at: str
-    snat: dict | None
-    dnat: dict | None
-
-    ingress_zone: list[int]
-    egress_zone: list[int]
-
     src_address: list[AddrObject]
     dst_address: list[AddrObject]
 
@@ -550,8 +543,86 @@ class PolicyResponse(BaseModel):
     dst_idents: list[Any]
 
 
+class PolicyResponse(_PolicyFields):
+    type: Literal["policy"]
+    snat: dict | None
+    dnat: dict | None
+    ingress_zone: list[int]
+    egress_zone: list[int]
+
+
 class PoliciesResponse(BaseModel):
     data: list[PolicyResponse]
+    meta: PaginationMeta
+
+
+class NullPolicyResponse(BaseModel):
+    kind: Literal["null_policy"]
+
+
+class FwPolicyZones(BaseModel):
+    kind: Literal["custom"]
+    zones: list[int]
+
+
+class FwPolicyV26Response(_PolicyFields):
+    kind: Literal["fw"]
+    src_zone: FwPolicyZones
+    dst_zone: FwPolicyZones
+    src_interface: None = None
+    dst_interface: None = None
+
+    def to_policy_response(self) -> PolicyResponse:
+        return PolicyResponse(
+            **self.model_dump(
+                exclude={
+                    "kind",
+                    "src_zone",
+                    "dst_zone",
+                    "src_interface",
+                    "dst_interface",
+                },
+            ),
+            type="policy",
+            snat=None,
+            dnat=None,
+            ingress_zone=self.src_zone.zones,
+            egress_zone=self.dst_zone.zones,
+        )
+
+
+class FwPoliciesV26Response(BaseModel):
+    data: list[
+        Annotated[FwPolicyV26Response | NullPolicyResponse, Field(discriminator="kind")]
+    ]
+    meta: PaginationMeta
+
+
+class NatPolicyResponse(BaseModel):
+    kind: Literal["nat"]
+    policy_id: int
+    parents: list[DeviceObjectId]
+    order: str
+    priority: Literal["pre", "local", "post"]
+    name: str
+    activated: bool
+    ambiguous: bool
+    nat_type: str
+    snat: dict[str, Any] | None = None
+    dnat: dict[str, Any] | None = None
+    src_zone: dict[str, Any] | None = None
+    dst_zone: dict[str, Any] | None = None
+    src_interface: Any = None
+    dst_interface: Any = None
+    src_address: list[AddrObject]
+    dst_address: list[AddrObject]
+    service: list[int]
+    src_idents: list[Any] = Field(default_factory=list)
+    dst_idents: list[Any] = Field(default_factory=list)
+
+
+class NatPoliciesResponse(BaseModel):
+    data: list[NatPolicyResponse | NullPolicyResponse]
     meta: PaginationMeta
 
 

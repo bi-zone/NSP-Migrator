@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import (
     Exists,
     Select,
+    SQLColumnExpression,
     asc,
     delete,
     desc,
@@ -13,8 +14,8 @@ from sqlalchemy import (
     or_,
     select,
 )
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.querying import Pagination, SortDirection, Sorting
 from app.modules.reports.adapters.db.mappers import (
@@ -48,6 +49,25 @@ class SQLAlchemyReportsRepository(ReportsRepositoryPort):
 
     async def save_report(self, report: Report) -> Report:
         return await self.add(report)
+
+    async def save_report_once(self, report: Report) -> None:
+        if not report.rules:
+            raise ValueError("a persisted report must contain rules")
+
+        header = report_to_model(report)
+        fields = {
+            column.key: getattr(header, column.key)
+            for column in ReportModel.__table__.columns
+        }
+        inserted = await self.session.scalar(
+            insert(ReportModel)
+            .values(**fields)
+            .on_conflict_do_nothing(index_elements=[ReportModel.id])
+            .returning(ReportModel.id)
+        )
+        if inserted is not None:
+            self.session.add_all([report_rule_to_model(rule) for rule in report.rules])
+            await self.session.flush()
 
     async def add(self, entity: Report) -> Report:
         if entity.rules is None:
@@ -130,6 +150,8 @@ class SQLAlchemyReportsRepository(ReportsRepositoryPort):
     def _filtered_query(self, filters: ReportHeaderFilters) -> Select:
         """Build one report-header predicate set for count and page queries."""
         stmt = select(ReportModel)
+        if filters.kind is not None:
+            stmt = stmt.where(ReportModel.kind == filters.kind.value)
         search_by_name = filters.normalized_search_by_name()
         if search_by_name is not None:
             stmt = stmt.where(
@@ -229,6 +251,14 @@ class SQLAlchemyReportsRepository(ReportsRepositoryPort):
                     _json_values_match(
                         ReportRuleModel.service_values, search_by_object_value
                     ),
+                    *(
+                        _json_values_match(
+                            ReportRuleModel.nat_details[side]["address_values"],
+                            search_by_object_value,
+                            binary=True,
+                        )
+                        for side in ("snat", "dnat")
+                    ),
                 )
             )
         # -- filter by migration result status
@@ -263,8 +293,10 @@ def _escape_like(value: str) -> str:
 
 
 def _json_values_match(
-    json_column: InstrumentedAttribute[list[str]],
+    json_column: SQLColumnExpression,
     search: str,
+    *,
+    binary: bool = False,
 ) -> Exists:
     """Return a predicate matching any JSON-array value by a safe partial match.
     TODO: json_array_elements_text - is PostgreSQL-specific func!
@@ -273,7 +305,10 @@ def _json_values_match(
     one-column table with rows `Alice` and `Bob`, column name is `value`; `EXISTS` then checks whether
     any row contains `value` (e.g. `"li"` matches `"Alice"`).
     """
-    values = func.json_array_elements_text(json_column).table_valued("value")
+    elements = (
+        func.jsonb_array_elements_text if binary else func.json_array_elements_text
+    )
+    values = elements(json_column).table_valued("value")
     return exists(
         select(1)
         .select_from(values)

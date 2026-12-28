@@ -11,6 +11,7 @@ from app.infrastructure.interfaces.http_requester import (
     HttpRequestTransportError,
     HttpResponseStatusError,
     IAsyncHttpRequester,
+    RawHttpResponse,
 )
 
 
@@ -39,17 +40,11 @@ class HttpxRequester(IAsyncHttpRequester):
         headers: dict[str, str] | None = None,
         json: HttpRequesterJsonValue | None = None,
     ) -> HttpRequesterJsonValue:
+        response = await self._send(
+            method, url, params=params, headers=headers, json=json
+        )
         try:
-            response = await self._client.request(
-                method=method,
-                url=url,
-                params=params,
-                headers=headers,
-                json=json,
-            )
             response.raise_for_status()
-        except httpx.TimeoutException as exc:
-            raise HttpRequestTimeoutError() from exc
         except httpx.HTTPStatusError as exc:
             body: str | None
             try:
@@ -62,10 +57,36 @@ class HttpxRequester(IAsyncHttpRequester):
                 message=f"HTTP request failed with status {exc.response.status_code}",
                 response_body=body,
             ) from exc
+        return response.json()
+
+    async def request_raw(
+        self,
+        method: HttpMethod,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json: HttpRequesterJsonValue | None = None,
+    ) -> RawHttpResponse:
+        response = await self._send(method, url, headers=headers, json=json)
+        return RawHttpResponse(response.status_code, response.text)
+
+    async def _send(
+        self,
+        method: HttpMethod,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+        json: HttpRequesterJsonValue | None = None,
+    ) -> httpx.Response:
+        try:
+            return await self._client.request(
+                method=method, url=url, params=params, headers=headers, json=json
+            )
+        except httpx.TimeoutException as exc:
+            raise HttpRequestTimeoutError() from exc
         except httpx.RequestError as exc:
             raise HttpRequestTransportError() from exc
-
-        return response.json()
 
     async def aclose(self) -> None:
         try:

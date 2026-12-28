@@ -45,6 +45,7 @@ class AppContainer(DeclarativeContainer):
     mapping_module = providers.Container(
         MappingModuleContainer,
         canonical_module=canonical_module,
+        canonical_nat_selection=canonical_module.nat.get_mapping_selection_use_case,
         sdwan_client_provider=integrations.sdwan_client_provider,
         runtime_cache_store=infrastructure.runtime_cache_store,
     )

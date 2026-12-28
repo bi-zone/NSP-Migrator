@@ -48,6 +48,14 @@ def _mask_to_prefix(mask: str) -> int | None:
         return None
 
 
+def _address_prefix(ip: str, mask: str) -> int | None:
+    if ":" not in ip:
+        return _mask_to_prefix(mask)
+    if mask.isdecimal() and 0 <= int(mask) <= 128:
+        return int(mask)
+    return None
+
+
 def _addr_object_from_payload(
     canonical_snapshot_id: UUID,
     object_key: str,
@@ -70,20 +78,21 @@ def _addr_object_from_payload(
 
     if kind == "host":
         ip = payload["ip"]
+        version = 6 if ":" in ip else 4
         return CanonicalObject.create(
             canonical_snapshot_id=canonical_snapshot_id,
             object_key=object_key,
             object_family=ObjectFamily.ADDR,
             object_kind=ObjectKind.HOST,
             name=name,
-            ip_version=4,
-            cidr=f"{ip}/32",
+            ip_version=version,
+            cidr=f"{ip}/{128 if version == 6 else 32}",
         )
 
     if kind == "subnet":
         ip = payload["ip"]
         mask = payload["mask"]
-        prefix = _mask_to_prefix(mask)
+        prefix = _address_prefix(ip, mask)
         if prefix is None:
             return CanonicalObject.create(
                 canonical_snapshot_id=canonical_snapshot_id,
@@ -100,7 +109,7 @@ def _addr_object_from_payload(
             object_family=ObjectFamily.ADDR,
             object_kind=ObjectKind.SUBNET,
             name=name,
-            ip_version=4,
+            ip_version=6 if ":" in ip else 4,
             cidr=cidr,
         )
 
@@ -113,7 +122,7 @@ def _addr_object_from_payload(
             object_family=ObjectFamily.ADDR,
             object_kind=ObjectKind.RANGE,
             name=f"{start}-{end}",
-            ip_version=4,
+            ip_version=6 if ":" in start else 4,
             range_start=start,
             range_end=end,
         )
@@ -127,6 +136,7 @@ def _addr_object_from_payload(
             object_kind=ObjectKind.FQDN,
             name=fqdn,
             fqdn=fqdn,
+            ip_version=payload.get("ip_version"),
         )
 
     return CanonicalObject.create(

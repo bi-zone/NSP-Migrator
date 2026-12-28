@@ -5,6 +5,8 @@ from uuid import UUID
 
 import streamlit as st
 
+from app.integrations.sdwan_csp_api.gateways.enums import SdwanZoneType
+from app.integrations.sdwan_csp_api.gateways.models import SdwanAddrObject, SdwanZone
 from app.modules.canonical.application.use_cases.get_canonical_object import (
     GetCanonicalObjectQuery,
 )
@@ -27,6 +29,7 @@ from app.modules.mapping.application.get_sdwan_services import (
 from app.modules.mapping.application.get_sdwan_zones import (
     GetSdwanZonesQuery,
 )
+from app.modules.mapping.application.nat.models import NatMappingProjection
 from app.modules.mapping.domain.enums import MappingEntityType
 from app.modules.trace.application.dto import (
     GetTraceForEntityQuery,
@@ -44,13 +47,13 @@ from streamlit_app.services.use_cases import (
     get_canonical_object,
     get_mapping_entity_result_details,
     get_mapping_scope_rules_projection,
+    get_nat_mapping_projection,
     get_sdwan_addr_objects,
     get_sdwan_services,
     get_sdwan_zones,
     get_trace_for_entity,
     run_async,
 )
-from streamlit_app.session.context import get_context
 
 T = TypeVar("T")
 
@@ -65,6 +68,8 @@ class SdwanCatalogTableRow:
     id: str
     name: str
     value: str
+    address_type: str | None = None
+    zone_type: SdwanZoneType | None = None
 
 
 def load_cached_projection_state(mapping_scope_id: UUID) -> MappedRulesProjectionState:
@@ -73,6 +78,16 @@ def load_cached_projection_state(mapping_scope_id: UUID) -> MappedRulesProjectio
         cache_name=_PROJECTION_CACHE_KEY,
         item_key=mapping_scope_id,
         load_func=lambda: _load_projection_state_uncached(mapping_scope_id),
+    )
+
+
+def load_cached_nat_projection(mapping_scope_id: UUID) -> NatMappingProjection:
+    return _get_or_load(
+        cache_name=_PROJECTION_CACHE_KEY,
+        item_key=mapping_scope_id,
+        load_func=lambda: run_async(
+            get_nat_mapping_projection().execute(mapping_scope_id)
+        ),
     )
 
 
@@ -128,7 +143,9 @@ def load_cached_sdwan_catalog_rows(
     return _get_or_load(
         cache_name=_SDWAN_CATALOG_ROWS_CACHE_KEY,
         item_key=f"{mapping_scope_id}_{entity_type}",
-        load_func=lambda: _load_sdwan_catalog_rows_uncached(entity_type),
+        load_func=lambda: _load_sdwan_catalog_rows_uncached(
+            mapping_scope_id, entity_type
+        ),
     )
 
 
@@ -304,11 +321,9 @@ def _load_canonical_object_evidence_uncached(
 
 
 def _load_sdwan_catalog_rows_uncached(
+    mapping_scope_id: UUID,
     entity_type: MappingEntityType,
 ) -> list[SdwanCatalogTableRow]:
-    mapping_scope_id = get_context().mapping_scope_id
-    if mapping_scope_id is None:
-        raise ValueError("Mapping scope is required")
 
     def _sdwan_catalog_row(
         item: SdwanEntity,
@@ -317,6 +332,8 @@ def _load_sdwan_catalog_rows_uncached(
             id=str(item.id),
             name=item.name,
             value=sdwan_item_str_value(item),
+            address_type=item.type if isinstance(item, SdwanAddrObject) else None,
+            zone_type=item.type if isinstance(item, SdwanZone) else None,
         )
 
     if entity_type == MappingEntityType.ZONE:

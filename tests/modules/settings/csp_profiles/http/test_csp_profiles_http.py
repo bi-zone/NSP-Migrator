@@ -9,11 +9,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.core.fastapi.error_handlers import register_exception_handlers
+from app.modules.settings.csp_profiles.application.update_profile import UNSET
 from app.modules.settings.csp_profiles.di.dependencies import (
     create_profile_uc,
     update_profile_uc,
 )
-from app.modules.settings.csp_profiles.domain.enums import CertificateBundleFormat
+from app.modules.settings.csp_profiles.domain.enums import (
+    CertificateBundleFormat,
+    CSPApiVersion,
+)
 from app.modules.settings.http.router import settings_router
 
 _PEM = b"-----BEGIN CERTIFICATE-----\nPEM_MARKER\n-----END CERTIFICATE-----"
@@ -28,6 +32,7 @@ def _profile():
         base_url="https://csp.example",
         username="operator",
         auth_type="password_mtls",
+        api_version=CSPApiVersion.V1_7_6,
         has_password=True,
         has_certificate=True,
         certificate_sha256="a" * 64,
@@ -159,7 +164,9 @@ def test_create_accepts_certificate_passphrase_and_keeps_it_out_of_responses():
 
     assert response.status_code == 201
     assert capture.command is not None
-    assert capture.command.certificate_bundle.data.startswith(b"-----BEGIN CERTIFICATE-----")
+    assert capture.command.certificate_bundle.data.startswith(
+        b"-----BEGIN CERTIFICATE-----"
+    )
     assert capture.command.certificate_bundle.format is CertificateBundleFormat.PEM
     assert capture.command.certificate_bundle.passphrase == passphrase
     assert passphrase not in response.text
@@ -228,3 +235,37 @@ def test_patch_accepts_new_pem_file():
     assert capture.command is not None
     assert capture.command.certificate_bundle.data == _PEM_SHORT
     assert capture.command.certificate_bundle.format is CertificateBundleFormat.PEM
+
+
+def test_profile_version_is_optional_on_create_and_update_and_validated_in_swagger():
+    client = _client()
+    seen = []
+
+    class Capture:
+        async def execute(self, command):
+            seen.append(command.api_version)
+            profile = _profile()
+            if isinstance(command.api_version, CSPApiVersion):
+                profile.api_version = command.api_version
+            return profile
+
+    client.app.dependency_overrides[create_profile_uc] = Capture
+    client.app.dependency_overrides[update_profile_uc] = Capture
+    path = "/v1/policy-migrator/settings/csp-profiles"
+    new_profile = client.post(path, data=_create_form(), files=_pem_file())
+    explicit = client.post(
+        path, data=_create_form(api_version="26.2.0"), files=_pem_file()
+    )
+    unknown = client.post(
+        path, data=_create_form(api_version="26.1.0"), files=_pem_file()
+    )
+    updated = client.patch(f"{path}/{uuid4()}", data={"name": "Edited"})
+
+    assert new_profile.status_code == explicit.status_code == 201
+    assert new_profile.json()["api_version"] == "1.7.6"
+    assert explicit.json()["api_version"] == "26.2.0"
+    assert unknown.status_code == 422
+    assert updated.status_code == 200
+    assert seen == [CSPApiVersion.V1_7_6, CSPApiVersion.V26_2_0, UNSET]
+    schema = client.get("/openapi.json").json()["components"]["schemas"]
+    assert schema["CSPApiVersion"]["enum"] == ["1.7.6", "26.2.0"]

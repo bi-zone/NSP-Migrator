@@ -67,6 +67,7 @@ def _render_report_table(reports: list[ReportHeaderDTO]) -> None:
             {
                 "report_id": str(report.id),
                 "migration_name": report.title,
+                "kind": report.kind.value,
                 "csp_profile": f"{report.csp_profile.name} ({report.csp_profile.base_url})",
                 "project": report.project_name,
                 "install_on": report.target_name,
@@ -90,6 +91,7 @@ def _render_report_table(reports: list[ReportHeaderDTO]) -> None:
                 "Migration name",
                 width="large",
             ),
+            "kind": st.column_config.TextColumn("Type"),
             "csp_profile": st.column_config.TextColumn("CSP"),
             "project": st.column_config.TextColumn("Project"),
             "install_on": st.column_config.TextColumn("Install on"),
@@ -97,6 +99,7 @@ def _render_report_table(reports: list[ReportHeaderDTO]) -> None:
         },
         column_order=(
             "migration_name",
+            "kind",
             "csp_profile",
             "project",
             "install_on",

@@ -14,10 +14,13 @@ from app.core.querying import Pagination, SortDirection, Sorting
 from app.modules.reports.adapters.db.uow import ReportsUnitOfWork
 from app.modules.reports.domain.entities import Report
 from app.modules.reports.domain.enums import (
+    ReportKind,
     ReportRuleAction,
     ReportRuleMigrationResult,
 )
 from app.modules.reports.domain.value_objects import (
+    NatReportDetails,
+    NatRewriteSnapshot,
     ReportEnvironmentSnapshot,
     ReportRuleSnapshot,
 )
@@ -505,3 +508,80 @@ async def test_profile_with_reports_cannot_be_deleted(
         await db_session.commit()
 
     await db_session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_nat_snapshot_is_idempotent_and_searchable_in_shared_history(
+    csp_profile_id: UUID,
+    report_factory: Callable[..., Report],
+    reports_uow_factory: Callable[[], ReportsUnitOfWork],
+) -> None:
+    fw = report_factory()
+    details = NatReportDetails(
+        source_rule_id=uuid4(),
+        nat_type="twice",
+        active=True,
+        placement="local",
+        snat=NatRewriteSnapshot("dynamic", ("192.0.2.1-192.0.2.1",), (6000, 6010)),
+        dnat=NatRewriteSnapshot("static", ("198.51.100.1",), (8443, 8443)),
+    )
+    nat_rule = replace(
+        _rule_snapshot(policy_name="twice", priority=1),
+        action=None,
+        nat_details=details,
+    )
+    nat = Report.create(
+        scope_title="NAT migration",
+        csp_profile_id=csp_profile_id,
+        commit_id=99,
+        environment=fw.environment,
+        rule_snapshots=(replace(nat_rule, priority=2), nat_rule),
+        kind=ReportKind.NAT,
+        report_id=uuid4(),
+    )
+    await _save_reports(reports_uow_factory, fw)
+    for report in (nat, replace(nat, title="Retry")):
+        async with reports_uow_factory() as uow:
+            await uow.reports.save_report_once(report)
+            await uow.commit()
+
+    async with reports_uow_factory() as uow:
+        headers = await uow.reports.list_report_headers(
+            Pagination(),
+            filters=ReportHeaderFilters(),
+            sorting=default_report_header_sorting(),
+        )
+        nat_headers = await uow.reports.list_report_headers(
+            Pagination(),
+            filters=ReportHeaderFilters(kind=ReportKind.NAT),
+            sorting=default_report_header_sorting(),
+        )
+        restored = await uow.reports.get_report_by_id(nat.id)
+        fw_rules = await uow.reports.list_report_rules(
+            fw.id,
+            Pagination(),
+            filters=ReportRuleFilters(search_by_object_value="10.10.0.0"),
+        )
+        for value in ("192.0.2.1", "198.51.100.1"):
+            rules = await uow.reports.list_report_rules(
+                nat.id,
+                Pagination(limit=1),
+                filters=ReportRuleFilters(search_by_object_value=value),
+            )
+            assert rules is not None
+            assert rules.total == 2
+            assert rules.rules[0].nat_details == details
+            assert rules.rules[0].priority == 1
+
+    assert {header.kind for header in headers.reports} == {
+        ReportKind.FW,
+        ReportKind.NAT,
+    }
+    assert [header.id for header in nat_headers.reports] == [nat.id]
+    assert restored is not None
+    assert restored.title == nat.title
+    assert restored.commit_id == 99
+    assert restored.rules is not None
+    assert [rule.priority for rule in restored.rules] == [1, 2]
+    assert fw_rules is not None
+    assert fw_rules.rules[0].action == ReportRuleAction.ACCEPT

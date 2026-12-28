@@ -243,7 +243,8 @@ def test_login_response_rejects_incomplete_allowed_vpc() -> None:
 
 
 @pytest.mark.asyncio
-async def test_selected_vpc_is_used_for_login_before_target_loading():
+@pytest.mark.parametrize("cpe_cluster", [None, [], [{"id": 2}]])
+async def test_selected_vpc_is_used_for_login_before_target_loading(cpe_cluster):
     class _Requester:
         def __init__(self):
             self.calls = []
@@ -252,7 +253,26 @@ async def test_selected_vpc_is_used_for_login_before_target_loading():
             self.calls.append((method, url, kwargs))
             if url.endswith("/us/v1/login"):
                 return {"token": "selected-token", "vpc_id": "vpc-2"}
-            return {"result": []}
+            return {
+                "result": [
+                    {
+                        "id": 1,
+                        "dev_obj_id": "group-1",
+                        "parent_dev_obj_ids": [],
+                        "vpc_id": "vpc-2",
+                        "type": "group",
+                        "name": "Test group",
+                        "description": None,
+                        "depth": 0,
+                        "created_at": 0,
+                        "updated_at": None,
+                        "is_global": False,
+                        "cpe": None,
+                        "cconf": None,
+                        "cpe_cluster": cpe_cluster,
+                    }
+                ]
+            }
 
         async def aclose(self):
             return None
@@ -266,7 +286,9 @@ async def test_selected_vpc_is_used_for_login_before_target_loading():
         requester=requester,
     )
 
-    assert await client.get_device_objects() == []
+    [target] = await client.get_device_objects()
+    assert target.dev_obj_id == "group-1"
+    assert target.cpe_cluster == cpe_cluster
     assert requester.calls[0][2]["json"]["vpc_id"] == "vpc-2"
     assert requester.calls[1][1].endswith("/ac/v1/device_objects")
 

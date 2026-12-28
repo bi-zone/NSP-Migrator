@@ -16,6 +16,7 @@ from app.modules.mapping.domain.exceptions import (
     MappingModuleDomainValidationError,
     MappingModuleNotFoundError,
 )
+from app.modules.mapping.domain.nat_scope import NatMappingScope
 from app.modules.mapping.ports.canonical_reader.port import CanonicalReaderPort
 from app.modules.mapping.ports.canonical_reader.schemas import (
     CanonicalAddrObject,
@@ -86,11 +87,8 @@ class SelectEntityWithCreateOnSdwanUseCase:
 
         # -- ADDR OBJ
         if mapping_result.entity_type == MappingEntityType.ADDR:
-            canonical_addr_obj: CanonicalAddrObject | None = (  # fmt: off
-                await self.canonical_reader.get_canonical_addr_object(
-                    canonical_snapshot_id=mapping_scope.canonical_snapshot_id,
-                    canonical_object_id=mapping_result.canonical_entity_id,
-                )
+            canonical_addr_obj = await self._get_address(
+                mapping_scope, mapping_result.canonical_entity_id
             )
             if not canonical_addr_obj:
                 raise ValueError(
@@ -135,11 +133,8 @@ class SelectEntityWithCreateOnSdwanUseCase:
 
         # -- SERVICE
         elif mapping_result.entity_type == MappingEntityType.SERVICE:
-            canonical_service: CanonicalService | None = (  # fmt: off
-                await self.canonical_reader.get_canonical_service(
-                    canonical_snapshot_id=mapping_scope.canonical_snapshot_id,
-                    canonical_object_id=mapping_result.canonical_entity_id,
-                )
+            canonical_service = await self._get_service(
+                mapping_scope, mapping_result.canonical_entity_id
             )
             if not canonical_service:
                 raise ValueError(
@@ -199,4 +194,38 @@ class SelectEntityWithCreateOnSdwanUseCase:
         return SelectEntityWithCreateOnSdwanResult(
             mapping_result=updated_mapping_result,
             catalog_fingerprint_changed=catalog_fingerprint_changed,
+        )
+
+    async def _get_address(
+        self, scope: MappingScope, address_id: UUID
+    ) -> CanonicalAddrObject | None:
+        if isinstance(scope, NatMappingScope):
+            return next(
+                (
+                    address
+                    for address in scope.entities.addr_objects
+                    if address.id == address_id
+                ),
+                None,
+            )
+        return await self.canonical_reader.get_canonical_addr_object(
+            canonical_snapshot_id=scope.canonical_snapshot_id,
+            canonical_object_id=address_id,
+        )
+
+    async def _get_service(
+        self, scope: MappingScope, service_id: UUID
+    ) -> CanonicalService | None:
+        if isinstance(scope, NatMappingScope):
+            return next(
+                (
+                    service
+                    for service in scope.entities.services
+                    if service.id == service_id
+                ),
+                None,
+            )
+        return await self.canonical_reader.get_canonical_service(
+            canonical_snapshot_id=scope.canonical_snapshot_id,
+            canonical_object_id=service_id,
         )

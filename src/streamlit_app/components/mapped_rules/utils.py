@@ -94,6 +94,22 @@ _THEME_COLOR_BY_STATUS: dict[StatusStyleColor, str] = {
 }
 
 
+_DEFAULT_STATUS_PALETTE: dict[str, dict[StatusStyleColor, tuple[str, str]]] = {
+    "light": {
+        StatusStyleColor.GREEN: ("#DCF4E4", "#13572D"),
+        StatusStyleColor.YELLOW: ("#FFF0C2", "#6B4300"),
+        StatusStyleColor.RED: ("#FCE2E1", "#8C2227"),
+        StatusStyleColor.GRAY: ("#EEF0F3", "#414951"),
+    },
+    "dark": {
+        StatusStyleColor.GREEN: ("#193D2B", "#BAF0CE"),
+        StatusStyleColor.YELLOW: ("#46350F", "#FFE59C"),
+        StatusStyleColor.RED: ("#4A2429", "#FFC5C9"),
+        StatusStyleColor.GRAY: ("#303641", "#D9DFE9"),
+    },
+}
+
+
 def status_cell_style(
     status_color: StatusStyleColor,
     *,
@@ -112,10 +128,11 @@ def status_cell_style(
     color_name = _THEME_COLOR_BY_STATUS[status_color]
     background = st.get_option(f"theme.{selected_theme}.{color_name}BackgroundColor")
     text_color = st.get_option(f"theme.{selected_theme}.{color_name}TextColor")
-    if not isinstance(background, str) or not isinstance(text_color, str):
-        raise RuntimeError(
-            f"Missing {selected_theme} {color_name} status palette in config.toml"
-        )
+    default_background, default_text = _DEFAULT_STATUS_PALETTE[selected_theme][
+        status_color
+    ]
+    background = background if isinstance(background, str) else default_background
+    text_color = text_color if isinstance(text_color, str) else default_text
 
     font_weight = (
         700

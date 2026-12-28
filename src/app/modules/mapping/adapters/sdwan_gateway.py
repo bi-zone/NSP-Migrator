@@ -1,9 +1,11 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from typing import cast
 from uuid import UUID
 
 from app.integrations.sdwan_csp_api.client_provider import SDWANClientProvider
+from app.integrations.sdwan_csp_api.exceptions import SDWANCspHttpResponseError
 from app.integrations.sdwan_csp_api.gateways.catalog import SDWANCatalogGateway
 from app.integrations.sdwan_csp_api.gateways.enums import (
     SdwanAddrObjectType,
@@ -33,12 +35,14 @@ from app.integrations.sdwan_csp_api.schemas import (
     ServicePortRange,
     ServiceResponse,
 )
+from app.modules.mapping.domain.exceptions import MappingModuleDomainValidationError
 from app.modules.mapping.ports.gateways import (
     CreateAddrObjectPayload,
     CreateServicePayload,
     MappingSDWANGatewayPort,
     MappingSDWANGatewayProviderPort,
 )
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 
 
 class MappingSDWANGateway(MappingSDWANGatewayPort):
@@ -53,6 +57,10 @@ class MappingSDWANGateway(MappingSDWANGatewayPort):
     ) -> None:
         self.sdwan_http_client = sdwan_http_client
         self.catalog_gateway = catalog_gateway
+
+    def require_nat_support(self) -> None:
+        if self.sdwan_http_client.api_version != CSPApiVersion.V26_2_0:
+            raise MappingModuleDomainValidationError("CSP NAT requires API 26.2.0")
 
     async def health_check(self) -> None:
         await self.sdwan_http_client.health_check()
@@ -150,7 +158,12 @@ class MappingSDWANGateway(MappingSDWANGatewayPort):
         self, payload: CreateAddrObjectPayload
     ) -> SdwanAddrObject:
         """Create addr obj and return it"""
-        created_addr_obj_id: int = (await self.create_addr_objects_bulk([payload]))[0]
+        created_ids = await self.create_addr_objects_bulk([payload])
+        if len(created_ids) != 1:
+            raise SDWANCspHttpResponseError(
+                "Expected one CSP address object ID after creation"
+            )
+        [created_addr_obj_id] = created_ids
         created_addr_obj: SdwanAddrObject | None = await self.get_addr_object(
             created_addr_obj_id
         )
@@ -219,10 +232,13 @@ class MappingSDWANGatewayProvider(MappingSDWANGatewayProviderPort):
         self,
         profile_id: UUID,
         vpc_id: str,
+        *,
+        scope_created_at: datetime | None = None,
     ) -> AsyncIterator[MappingSDWANGateway]:
         async with self._client_provider.acquire(
             profile_id,
             vpc_id,
+            scope_created_at=scope_created_at,
         ) as client:
             yield MappingSDWANGateway(
                 sdwan_http_client=client,

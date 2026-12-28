@@ -13,6 +13,7 @@ from app.modules.mapping.application.discover_allowed_vpcs import (
     DiscoverAllowedVpcsQuery,
 )
 from app.modules.mapping.application.get_sdwan_targets import GetSdwanTargetsQuery
+from app.modules.reports.domain.enums import ReportKind
 from app.modules.reports.ports.report_repository import (
     ReportHeaderFilters,
     ReportHeaderSortField,
@@ -30,6 +31,7 @@ from streamlit_app.services.use_cases import (
 REPORTS_PAGE_STATE_KEY = "reports_page"
 SELECTED_REPORT_ID_STATE_KEY = "reports_selected_report_id"
 
+_KIND_STATE_KEY = "reports_filter_kind"
 _SEARCH_STATE_KEY = "reports_filter_search_by_name"
 _CREATED_FROM_STATE_KEY = "reports_filter_created_from"
 _CREATED_TO_STATE_KEY = "reports_filter_created_to"
@@ -71,6 +73,13 @@ def render_report_list_controls() -> ReportListControls:
 
         search_column, date_column, sort_column = st.columns([2, 2, 1])
         with search_column:
+            st.selectbox(
+                "Type",
+                options=[None, *ReportKind],
+                format_func=lambda kind: "All" if kind is None else kind.value,
+                key=_KIND_STATE_KEY,
+                on_change=_reset_page_and_selection,
+            )
             st.text_input(
                 "Search by migration name",
                 key=_SEARCH_STATE_KEY,
@@ -110,6 +119,7 @@ def render_report_list_controls() -> ReportListControls:
 
     return ReportListControls(
         filters=ReportHeaderFilters(
+            kind=st.session_state[_KIND_STATE_KEY],
             search_by_name=_normalized_string(_SEARCH_STATE_KEY),
             created_from=st.session_state[_CREATED_FROM_STATE_KEY],
             created_to=st.session_state[_CREATED_TO_STATE_KEY],
@@ -127,6 +137,7 @@ def render_report_list_controls() -> ReportListControls:
 def _ensure_state() -> None:
     st.session_state.setdefault(REPORTS_PAGE_STATE_KEY, 1)
     st.session_state.setdefault(SELECTED_REPORT_ID_STATE_KEY, None)
+    st.session_state.setdefault(_KIND_STATE_KEY, None)
     st.session_state.setdefault(_SEARCH_STATE_KEY, "")
     st.session_state.setdefault(_CREATED_FROM_STATE_KEY, None)
     st.session_state.setdefault(_CREATED_TO_STATE_KEY, None)
@@ -304,6 +315,7 @@ def _on_vpc_change() -> None:
 
 
 def _reset_filters() -> None:
+    st.session_state[_KIND_STATE_KEY] = None
     st.session_state[_SEARCH_STATE_KEY] = ""
     st.session_state[_CREATED_FROM_STATE_KEY] = None
     st.session_state[_CREATED_TO_STATE_KEY] = None

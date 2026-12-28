@@ -12,6 +12,7 @@ from app.modules.canonical.domain import (
     CanonicalRuleOperand,
     CanonicalSnapshot,
     CanonicalZone,
+    NatCoverageStatus,
     ObjectFamily,
     ObjectKind,
     OperandRole,
@@ -27,6 +28,9 @@ def snapshot_to_model(entity: CanonicalSnapshot) -> models.CanonicalSnapshotMode
         normalizer_code=entity.normalizer_code,
         normalizer_version=entity.normalizer_version,
         status=entity.status.value,
+        nat_coverage_status=entity.nat_coverage_status.value
+        if entity.nat_coverage_status is not None
+        else None,
         zones_total=entity.zones_total,
         objects_total=entity.objects_total,
         rules_total=entity.rules_total,
@@ -41,6 +45,9 @@ def snapshot_to_entity(model: models.CanonicalSnapshotModel) -> CanonicalSnapsho
         normalizer_code=model.normalizer_code,
         normalizer_version=model.normalizer_version,
         status=SnapshotStatus(model.status),
+        nat_coverage_status=NatCoverageStatus(model.nat_coverage_status)
+        if model.nat_coverage_status is not None
+        else None,
         zones_total=model.zones_total,
         objects_total=model.objects_total,
         rules_total=model.rules_total,

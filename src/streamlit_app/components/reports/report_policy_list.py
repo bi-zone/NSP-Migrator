@@ -9,6 +9,9 @@ from pandas.io.formats.style import Styler
 
 from app.core.querying import Pagination
 from app.modules.reports.application.dto import ReportHeaderDTO, ReportRuleDTO
+from app.modules.reports.application.nat_display import (
+    format_related_nat_policy,
+)
 from app.modules.reports.application.use_cases.generate_report_pdf import (
     GenerateReportPdfQuery,
 )
@@ -16,11 +19,13 @@ from app.modules.reports.application.use_cases.get_report_rules import (
     GetReportRulesQuery,
     GetReportRulesResult,
 )
-from app.modules.reports.domain.enums import ReportRuleMigrationResult
+from app.modules.reports.domain.enums import ReportKind, ReportRuleMigrationResult
+from app.modules.reports.domain.value_objects import NatRewriteSnapshot
 from streamlit_app.components.mapped_rules.utils import (
     StatusStyleColor,
     status_cell_style,
 )
+from streamlit_app.components.nat_table import nat_table, pinned_rule_columns
 from streamlit_app.components.reports.report_policy_filters import (
     REPORT_RULES_PAGE_STATE_KEY,
     render_report_policy_list_controls,
@@ -55,7 +60,8 @@ def render_report_policy_list(report: ReportHeaderDTO | None) -> None:
     with download_column:
         _render_report_pdf_actions(report_id)
 
-    controls = render_report_policy_list_controls()
+    is_nat = report.kind == ReportKind.NAT
+    controls = render_report_policy_list_controls(is_nat=is_nat)
     result = _load_report_rules(
         query=GetReportRulesQuery(
             report_id=report_id,
@@ -66,7 +72,7 @@ def render_report_policy_list(report: ReportHeaderDTO | None) -> None:
             ),
         )
     )
-    _render_report_policy_table(result.rules)
+    _render_report_policy_table(result.rules, is_nat=is_nat)
     _render_pagination(total=result.pagination.total)
 
 
@@ -104,16 +110,34 @@ def _load_report_rules(query: GetReportRulesQuery) -> GetReportRulesResult:
         return run_async(get_report_rules().execute(query=query))
 
 
-def _render_report_policy_table(rules: list[ReportRuleDTO]) -> None:
+def _render_report_policy_table(rules: list[ReportRuleDTO], *, is_nat: bool) -> None:
     if not rules:
         st.info("No policies found for the current filters.")
+        return
+
+    if is_nat:
+        st.caption(
+            "Сохранённые результаты миграции. Seq number — позиция в плане. "
+            "Для созданных политик выберите PUSHED в фильтре Migration result. "
+            "Прочерк означает, что значение отсутствует в отчёте."
+        )
+        table = nat_table([_nat_row(rule) for rule in rules], report=True)
+        st.dataframe(
+            _style_report_policy_dataframe(
+                table, migration_results=[rule.migration_result for rule in rules]
+            ),
+            key=f"report_nat_table_{_current_page()}",
+            column_config=pinned_rule_columns(),
+            width="stretch",
+            hide_index=True,
+        )
         return
 
     table = pd.DataFrame(
         [
             {
                 "policy_name": rule.policy_name,
-                "action": rule.action.value,
+                "action": rule.action.value if rule.action is not None else None,
                 "src_zones": _format_values(rule.src_zone_names),
                 "dst_zones": _format_values(rule.dst_zone_names),
                 "src_addresses": _format_values(rule.src_addr_values),
@@ -148,18 +172,72 @@ def _render_report_policy_table(rules: list[ReportRuleDTO]) -> None:
             "migration_result": st.column_config.TextColumn("Migration result"),
             "reason": st.column_config.TextColumn("Reason"),
         },
-        column_order=(
-            "policy_name",
-            "action",
-            "src_zones",
-            "dst_zones",
-            "src_addresses",
-            "dst_addresses",
-            "services",
-            "migration_result",
-            "reason",
-        ),
     )
+
+
+_NAT_TYPES = {
+    "snat": "SNAT",
+    "dnat": "DNAT",
+    "twice": "Twice NAT",
+    "bidir": "Bidirectional",
+}
+_INTERFACE_MODES = {"in_iface": "In-interface", "out_iface": "Out-interface"}
+
+
+def _nat_row(rule: ReportRuleDTO) -> dict[str, object]:
+    details = rule.nat_details
+    kind = details.nat_type if details else None
+    snat = details.snat if details else None
+    dnat = details.dnat if details else None
+    service = _format_values(rule.service_values)
+    if kind == "bidir" and not service:
+        # Older Bidirectional snapshots stored Any as an empty service list.
+        service = "Any"
+    row: dict[str, object] = {
+        "Seq number": rule.priority,
+        "Name": rule.policy_name,
+        "Status": ("Enabled" if details.active else "Disabled") if details else "—",
+        "NAT type": _NAT_TYPES.get(kind, kind) if kind else "—",
+        "Source zone": _format_values(rule.src_zone_names) or "—",
+        "Destination zone": _format_values(rule.dst_zone_names) or "—",
+        "Source address": _format_values(rule.src_addr_values) or "—",
+        "Destination address": _format_values(rule.dst_addr_values) or "—",
+        "Service": service or "—",
+        "Placement": details.placement.upper() if details else "—",
+        "Related policy": format_related_nat_policy(details) if details else "—",
+        "Migration result": rule.migration_result.value,
+        "Reason": rule.reason,
+    }
+    for side, label, rewrite in (
+        ("source", "SNAT", snat),
+        ("destination", "DNAT", dnat),
+    ):
+        mode, address, port = _rewrite_fields(rewrite, has_policy=bool(kind))
+        row[f"{label} mode"] = mode
+        row[f"Translated {side} address"] = address
+        row[f"Translated {side} port"] = port
+    return row
+
+
+def _rewrite_fields(
+    rewrite: NatRewriteSnapshot | None, *, has_policy: bool
+) -> tuple[str, str, str]:
+    if rewrite is None:
+        value = "Unchanged" if has_policy else "—"
+        return "—", value, value
+    mode = _INTERFACE_MODES.get(
+        rewrite.mode, rewrite.mode.replace("_", " ").capitalize()
+    )
+    if rewrite.mode == "no_translation":
+        return mode, "Unchanged", "Unchanged"
+    address = _format_values(rewrite.address_values) or _INTERFACE_MODES.get(
+        rewrite.mode, "—"
+    )
+    port = "—"
+    if rewrite.ports is not None:
+        first, last = rewrite.ports
+        port = str(first) if first == last else f"{first}–{last}"
+    return mode, address, port
 
 
 def _format_values(values: tuple[str, ...]) -> str:
@@ -176,7 +254,12 @@ def _style_report_policy_dataframe(
         style = status_cell_style(
             _migration_result_style_color(migration_results[row_index])
         )
-        return [style if column == "migration_result" else "" for column in row.index]
+        return [
+            style
+            if column in ("migration_result", ("Migration", "Migration result"))
+            else ""
+            for column in row.index
+        ]
 
     return dataframe.style.apply(apply_row_style, axis=1)
 

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -98,6 +99,7 @@ async def test_auto_select_continues_after_failure_and_refreshes_once() -> None:
     )
 
     result = await AutoSelectEntitiesWithCreateForScopeUseCase(
+        nat_zones=Mock(),
         mapping_repo=_RepositoryFake(scope, [first, failed, second]),  # type: ignore[arg-type]
         select_with_create=selector,  # type: ignore[arg-type]
         refresh_mapping_scope_catalog_fingerprint=refresh,  # type: ignore[arg-type]
@@ -122,6 +124,7 @@ async def test_auto_select_returns_zero_counts_without_unresolved_results() -> N
     )
 
     result = await AutoSelectEntitiesWithCreateForScopeUseCase(
+        nat_zones=Mock(),
         mapping_repo=_RepositoryFake(scope, []),  # type: ignore[arg-type]
         select_with_create=_SelectWithCreateFake(),  # type: ignore[arg-type]
         refresh_mapping_scope_catalog_fingerprint=refresh,  # type: ignore[arg-type]
@@ -145,6 +148,7 @@ async def test_auto_select_requires_mapping_scope() -> None:
 
     with pytest.raises(MappingModuleNotFoundError, match="not found"):
         await AutoSelectEntitiesWithCreateForScopeUseCase(
+            nat_zones=Mock(),
             mapping_repo=_RepositoryFake(None, []),  # type: ignore[arg-type]
             select_with_create=_SelectWithCreateFake(),  # type: ignore[arg-type]
             refresh_mapping_scope_catalog_fingerprint=refresh,  # type: ignore[arg-type]

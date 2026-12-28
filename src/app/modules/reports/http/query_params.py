@@ -16,7 +16,7 @@ from app.modules.reports.application.use_cases.get_report_headers import (
 from app.modules.reports.application.use_cases.get_report_rules import (
     GetReportRulesQuery,
 )
-from app.modules.reports.domain.enums import ReportRuleMigrationResult
+from app.modules.reports.domain.enums import ReportKind, ReportRuleMigrationResult
 from app.modules.reports.ports.report_repository import (
     ReportHeaderFilters,
     ReportHeaderSortField,
@@ -57,6 +57,7 @@ class ReportHeadersSortingQuery(BaseModel):
 class ReportHeadersFilterQuery(BaseModel):
     """HTTP names and validation for report-header filters."""
 
+    kind: ReportKind | None = None
     search_by_name: Annotated[
         str | None,
         Field(description="Case-insensitive partial match for report title."),
@@ -86,6 +87,7 @@ class ReportHeadersFilterQuery(BaseModel):
         """Map HTTP fields to the Reports repository contract."""
         return ReportHeaderFilters(
             search_by_name=self.search_by_name,
+            kind=self.kind,
             created_from=self.created_from,
             created_to=self.created_to,
             csp_profile_id=self.csp_profile_id,

@@ -12,6 +12,7 @@ from app.modules.settings.csp_profiles.application.mappers import (
     profile_to_dto,
 )
 from app.modules.settings.csp_profiles.domain.entities import CSPProfile
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 from app.modules.settings.csp_profiles.domain.exceptions import (
     DuplicateCSPProfileNameError,
     InvalidCSPProfileError,
@@ -32,6 +33,7 @@ class CreateProfileCommand:
     username: str
     password: str = field(repr=False)
     certificate_bundle: CertificateBundleDTO
+    api_version: CSPApiVersion = CSPApiVersion.V1_7_6
 
 
 class CreateProfileUseCase:
@@ -58,6 +60,7 @@ class CreateProfileUseCase:
             name=command.name,
             base_url=command.base_url,
             username=command.username,
+            api_version=command.api_version,
         )
         certificate_pem = self._certificate_converter.convert(
             command.certificate_bundle

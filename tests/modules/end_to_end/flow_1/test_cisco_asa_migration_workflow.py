@@ -62,17 +62,19 @@ from app.modules.settings.csp_profiles.application.create_profile import (
     CreateProfileCommand,
 )
 from app.modules.settings.csp_profiles.application.dto import CertificateBundleDTO
-from app.modules.settings.csp_profiles.domain.enums import CertificateBundleFormat
+from app.modules.settings.csp_profiles.domain.enums import CertificateBundleFormat, CSPApiVersion
 from tests.modules.end_to_end.flow_1.fake_sdwan import FakeSDWANState
 
 _ARTIFACT_PATH = Path(__file__).parent / "fixtures" / "cisco_asa_migration.cfg"
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("api_version", list(CSPApiVersion))
 async def test_cisco_asa_migration_workflow_resolves_mapping_and_pushes_only_new_rules(
     backend_container: AppContainer,
     combined_client_pem: str,
     sdwan_state: FakeSDWANState,
+    api_version: CSPApiVersion,
 ) -> None:
     """Run the production migration workflow through real backend composition."""
 
@@ -84,6 +86,7 @@ async def test_cisco_asa_migration_workflow_resolves_mapping_and_pushes_only_new
             base_url="https://fake-sdwan.flow-1.test",
             username="flow-1-operator",
             password="flow-1-password",
+            api_version=api_version,
             certificate_bundle=CertificateBundleDTO(
                 data=combined_client_pem.encode("utf-8"),
                 format=CertificateBundleFormat.PEM,
@@ -224,8 +227,14 @@ async def test_cisco_asa_migration_workflow_resolves_mapping_and_pushes_only_new
     assert [rule.policy_id for rule in pushed.rules] == [900]
     assert pushed.commit_info.commit_id == 1
     assert len(sdwan_state.commits) == 1
-    assert len(sdwan_state.created_policy_requests) == 1
-    assert sdwan_state.created_policy_requests[0].service == [12]
+    if api_version == CSPApiVersion.V1_7_6:
+        assert len(sdwan_state.created_policy_requests) == 1
+        assert sdwan_state.created_policy_requests[0].service == [12]
+    else:
+        [[created]] = sdwan_state.created_fw_bulk_requests
+        assert created["service"] == [12]
+        assert created["kind"] == "fw"
+        assert created["dst_address"] == [{"id": 105, "type": "host"}]
     assert all(
         profile_id == profile.id for profile_id, _ in sdwan_state.client_connections
     )

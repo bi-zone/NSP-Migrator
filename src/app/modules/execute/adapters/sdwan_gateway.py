@@ -1,21 +1,31 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import datetime
 from uuid import UUID
 
 from app.integrations.sdwan_csp_api.client_provider import SDWANClientProvider
+from app.integrations.sdwan_csp_api.exceptions import SDWANCspHttpError
 from app.integrations.sdwan_csp_api.gateways.catalog import SDWANCatalogGateway
-from app.integrations.sdwan_csp_api.gateways.enums import SdwanRulePriority
+from app.integrations.sdwan_csp_api.gateways.enums import (
+    SdwanDeviceObjectType,
+    SdwanRulePriority,
+)
 from app.integrations.sdwan_csp_api.gateways.models import (
     SdwanDeviceObject,
     SdwanFullCatalog,
 )
 from app.integrations.sdwan_csp_api.gateways.ports import SDWANCatalogGatewayPort
-from app.integrations.sdwan_csp_api.interfaces import ISDWANCspHttpClient
+from app.integrations.sdwan_csp_api.interfaces import (
+    BulkPolicyCreateResponse,
+    ISDWANCspHttpClient,
+    SDWANCspHttpJsonValue,
+)
 from app.integrations.sdwan_csp_api.schemas import (
     CommitDataResponse,
     CreatePolicyRequest,
     DeviceObjectType,
+    NatPolicyResponse,
     PolicyPlacementPriority,
     PolicyResponse,
     RuleAction,
@@ -40,6 +50,7 @@ from app.modules.execute.ports.gateways import (
     ExecuteSDWANGatewayPort,
     ExecuteSDWANGatewayProviderPort,
 )
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +71,22 @@ class ExecuteSDWANGateway(ExecuteSDWANGatewayPort):
         self.sdwan_http_client = sdwan_http_client
         self.catalog_gateway = catalog_gateway
 
+    @property
+    def supports_bulk(self) -> bool:
+        return self.sdwan_http_client.api_version == CSPApiVersion.V26_2_0
+
     async def health_check(self) -> None:
         await self.sdwan_http_client.health_check()
+
+    async def get_nat_policies(
+        self, target_id: str
+    ) -> tuple[list[str], list[NatPolicyResponse]]:
+        return await self.sdwan_http_client.get_nat_policies(target_id)
+
+    async def create_nat_policies(
+        self, payloads: list[dict[str, SDWANCspHttpJsonValue]]
+    ) -> BulkPolicyCreateResponse:
+        return await self.sdwan_http_client.create_policies_bulk("nat", payloads)
 
     async def get_sdwan_full_catalog(self) -> SdwanFullCatalog:
         """Load the full catalog used for execution consistency checks."""
@@ -125,6 +150,8 @@ class ExecuteSDWANGateway(ExecuteSDWANGatewayPort):
         sdwan_target_id: str,
         plan_rules: list[ExecutePlanRule],
         priority: SdwanRulePriority,
+        *,
+        catalog: SdwanFullCatalog,
     ) -> list[PushRuleResultDTO]:
         """Create SD-WAN policies and return an outcome for every plan rule."""
         # -- get target device object info
@@ -138,52 +165,145 @@ class ExecuteSDWANGateway(ExecuteSDWANGatewayPort):
                 f"Not found device object {sdwan_target_id}"
             )
 
-        # -- push rules for device object
-        push_results: list[PushRuleResultDTO] = []
-        for plan_rule in plan_rules:
-            draft: PlannedRuleDraft = plan_rule.draft
+        if self.supports_bulk:
+            return await self._push_fw_bulk(
+                sdwan_target_id, target.type, plan_rules, priority, catalog
+            )
 
+        push_results: list[PushRuleResultDTO] = []
+        for rule in plan_rules:
             try:
-                pushed_rule_id: int = await self.sdwan_http_client.create_policy(
-                    CreatePolicyRequest(
-                        name=draft.name,
-                        description="",
-                        tags=[],
-                        activated=True,
-                        action=RuleAction(draft.action),
-                        log=False,
-                        l4_inspection=False,
-                        ingress_zone=draft.src_zones,
-                        egress_zone=draft.dst_zones,
-                        src_address=draft.src_addr_objects,
-                        dst_address=draft.dst_addr_objects,
-                        service=draft.services,
-                        parent=sdwan_target_id,
-                        parent_type=DeviceObjectType(target.type),
-                        priority=PolicyPlacementPriority(priority),
+                policy_id = await self.sdwan_http_client.create_policy(
+                    self._fw_request(
+                        rule.draft,
+                        sdwan_target_id,
+                        DeviceObjectType(target.type),
+                        priority,
                     )
                 )
             except Exception as error:
                 push_results.append(
                     PushRuleResultDTO(
-                        execute_plan_rule_id=plan_rule.id,
-                        rule_name=draft.name,
-                        sdwan_rule_id=None,
-                        error=str(error) or type(error).__name__,
+                        rule.id,
+                        rule.draft.name,
+                        None,
+                        str(error) or type(error).__name__,
                     )
                 )
-                continue
-
-            push_results.append(
-                PushRuleResultDTO(
-                    execute_plan_rule_id=plan_rule.id,
-                    rule_name=draft.name,
-                    sdwan_rule_id=pushed_rule_id,
-                    error=None,
+            else:
+                push_results.append(
+                    PushRuleResultDTO(rule.id, rule.draft.name, policy_id, None)
                 )
-            )
-
         return push_results
+
+    async def _push_fw_bulk(
+        self,
+        target_id: str,
+        target_type: SdwanDeviceObjectType,
+        plan_rules: list[ExecutePlanRule],
+        priority: SdwanRulePriority,
+        catalog: SdwanFullCatalog,
+    ) -> list[PushRuleResultDTO]:
+        address_types = {
+            address.id: address.type.value for address in catalog.addr_objs
+        }
+        results: dict[UUID, PushRuleResultDTO] = {}
+        ready: list[ExecutePlanRule] = []
+        payloads: list[dict[str, SDWANCspHttpJsonValue]] = []
+        for rule in plan_rules:
+            try:
+                payload = self._fw_bulk_payload(
+                    self._fw_request(
+                        rule.draft, target_id, DeviceObjectType(target_type), priority
+                    ),
+                    address_types,
+                )
+            except ValueError as error:
+                results[rule.id] = PushRuleResultDTO(
+                    rule.id, rule.draft.name, None, str(error)
+                )
+            else:
+                ready.append(rule)
+                payloads.append(payload)
+
+        if payloads:
+            try:
+                created = await self.sdwan_http_client.create_policies_bulk(
+                    "fw", payloads
+                )
+            except SDWANCspHttpError as error:
+                for rule in ready:
+                    results[rule.id] = PushRuleResultDTO(
+                        rule.id,
+                        rule.draft.name,
+                        None,
+                        str(error) or type(error).__name__,
+                    )
+            else:
+                for rule, policy_id in zip(ready, created.ids, strict=True):
+                    results[rule.id] = PushRuleResultDTO(
+                        rule.id, rule.draft.name, policy_id, None
+                    )
+
+        return [results[rule.id] for rule in plan_rules]
+
+    @staticmethod
+    def _fw_request(
+        draft: PlannedRuleDraft,
+        parent: str,
+        parent_type: DeviceObjectType,
+        priority: SdwanRulePriority,
+    ) -> CreatePolicyRequest:
+        return CreatePolicyRequest(
+            name=draft.name,
+            description="",
+            tags=[],
+            activated=True,
+            action=RuleAction(draft.action),
+            log=False,
+            l4_inspection=False,
+            ingress_zone=draft.src_zones,
+            egress_zone=draft.dst_zones,
+            src_address=draft.src_addr_objects,
+            dst_address=draft.dst_addr_objects,
+            service=draft.services,
+            parent=parent,
+            parent_type=parent_type,
+            priority=PolicyPlacementPriority(priority),
+        )
+
+    @staticmethod
+    def _fw_bulk_payload(
+        request: CreatePolicyRequest, address_types: dict[int, str]
+    ) -> dict[str, SDWANCspHttpJsonValue]:
+        missing = set(request.src_address + request.dst_address) - address_types.keys()
+        if missing:
+            raise ValueError(
+                f"CSP address objects are missing from the catalog: {sorted(missing)}"
+            )
+        payload = request.model_dump(
+            mode="json",
+            exclude={"ingress_zone", "egress_zone", "parent_type"},
+        )
+        payload.update(
+            kind="fw",
+            endpoint={
+                "endpoint_type": "zone",
+                "src_zone": {"kind": "custom", "zones": request.ingress_zone},
+                "dst_zone": {"kind": "custom", "zones": request.egress_zone},
+            },
+            src_address=[
+                {"id": item, "type": address_types[item]}
+                for item in request.src_address
+            ],
+            dst_address=[
+                {"id": item, "type": address_types[item]}
+                for item in request.dst_address
+            ],
+            src_idents=[],
+            src_new_idents=[],
+        )
+        return payload
 
     async def get_rules(self, rules_ids: list[int]) -> list[SdwanRuleDTO]:
         """Return SD-WAN policy DTOs by external policy ids."""
@@ -241,14 +361,17 @@ class ExecuteSDWANGateway(ExecuteSDWANGatewayPort):
             dst_idents=rule.dst_idents,
         )
 
-    async def commit_csp_changes(self) -> CommitInfoDTO:
-        """Commit changes on CSP and return commit info"""
-        commit_id: int = await self.sdwan_http_client.commit_full_state(
+    async def commit_csp_state(self) -> int:
+        return await self.sdwan_http_client.commit_full_state(
             commit_name=(
                 f"policy-migrator-commit-{get_utc_now().strftime('%Y%m%d-%H%M%S')}"
             ),
             commit_description="",
         )
+
+    async def commit_csp_changes(self) -> CommitInfoDTO:
+        """Commit changes on CSP and return commit info."""
+        commit_id = await self.commit_csp_state()
         commit_info_resp: CommitDataResponse = (
             await self.sdwan_http_client.get_commit_info(commit_id=commit_id)
         )
@@ -268,10 +391,13 @@ class ExecuteSDWANGatewayProvider(ExecuteSDWANGatewayProviderPort):
         self,
         profile_id: UUID,
         vpc_id: str,
+        *,
+        scope_created_at: datetime | None = None,
     ) -> AsyncIterator[ExecuteSDWANGateway]:
         async with self._client_provider.acquire(
             profile_id,
             vpc_id,
+            scope_created_at=scope_created_at,
         ) as client:
             yield ExecuteSDWANGateway(
                 sdwan_http_client=client,

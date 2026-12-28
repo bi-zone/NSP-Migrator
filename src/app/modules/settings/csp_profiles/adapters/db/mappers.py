@@ -5,6 +5,7 @@ from app.modules.settings.csp_profiles.adapters.db.models import (
     CSPProfileModel,
 )
 from app.modules.settings.csp_profiles.domain.entities import CSPProfile
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 from app.modules.settings.csp_profiles.domain.value_objects import (
     StoredCredentialMetadata,
 )
@@ -19,6 +20,7 @@ def csp_profile_to_model(profile: CSPProfile) -> CSPProfileModel:
         is_active=profile.is_active,
         created_at=profile.created_at,
         updated_at=profile.updated_at,
+        api_version=profile.api_version,
     )
 
 
@@ -44,4 +46,5 @@ def csp_profile_from_models(
         created_at=profile.created_at,
         updated_at=profile.updated_at,
         credential_metadata=metadata,
+        api_version=CSPApiVersion(profile.api_version),
     )

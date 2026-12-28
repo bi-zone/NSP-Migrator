@@ -6,6 +6,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID
 
+from app.infrastructure.interfaces.http_requester import RawHttpResponse
+from app.integrations.sdwan_csp_api.exceptions import (
+    SDWANCspBulkUnconfirmedError,
+    SDWANCspHttpError,
+)
+from app.integrations.sdwan_csp_api.interfaces import BulkPolicyCreateResponse
 from app.integrations.sdwan_csp_api.schemas import (
     AddrObject,
     AddrObjectResponse,
@@ -13,6 +19,7 @@ from app.integrations.sdwan_csp_api.schemas import (
     CreatePolicyRequest,
     DeviceObjectResponse,
     LoginResponse,
+    NatPolicyResponse,
     PolicyResponse,
     ServiceResponse,
     ZoneResponse,
@@ -173,9 +180,14 @@ class FakeSDWANState:
         ]
     )
     created_policy_requests: list[CreatePolicyRequest] = field(default_factory=list)
+    nat_policies: list[NatPolicyResponse] = field(default_factory=list)
+    created_fw_bulk_requests: list[list[dict]] = field(default_factory=list)
     client_connections: list[tuple[UUID, str | None]] = field(default_factory=list)
     closed_clients: int = 0
     commits: list[tuple[str, str]] = field(default_factory=list)
+    lose_nat_bulk_response: bool = False
+    reject_next_commit: bool = False
+    reject_next_report_lookup: bool = False
 
     @property
     def device_object(self) -> DeviceObjectResponse:
@@ -210,11 +222,15 @@ class FakeSDWANState:
 class FakeSDWANClient:
     """Subset of the SD-WAN HTTP-client protocol exercised by flow_1."""
 
-    def __init__(self, state: FakeSDWANState, vpc_id: str | None) -> None:
+    def __init__(self, state: FakeSDWANState, vpc_id: str | None, api_version) -> None:
         self._state = state
         self.vpc_id = vpc_id
+        self.api_version = api_version
 
     async def login(self) -> LoginResponse:
+        if self.vpc_id is None and self._state.reject_next_report_lookup:
+            self._state.reject_next_report_lookup = False
+            raise SDWANCspHttpError("VPC discovery failed")
         return LoginResponse.model_validate(
             {
                 "token": "flow-1-token",
@@ -248,19 +264,29 @@ class FakeSDWANClient:
         return [service for service in self._state.services if service.id in ids]
 
     async def get_addr_objects(
-        self,
-        ids: list[int] | None = None,
-        parents_ids: list[int] | None = None
+        self, ids: list[int] | None = None, parents_ids: list[int] | None = None
     ) -> list[AddrObjectResponse]:
         if ids:
-            return [
-                item for item in self._state.address_objects if item.id in ids
-            ]
+            return [item for item in self._state.address_objects if item.id in ids]
 
         if parents_ids:
             return []
 
         return self._state.address_objects
+
+    async def create_addr_objects(self, payloads):
+        ids = []
+        for offset, payload in enumerate(payloads):
+            object_id = 400 + offset
+            ids.append(object_id)
+            self._state.address_objects.append(
+                _address_object(
+                    object_id=object_id,
+                    name="NAT host range",
+                    data=payload.data.model_dump(mode="json", by_alias=True),
+                )
+            )
+        return ids
 
     async def get_networks(self, *, network_ids=None, limit=None):
         return []
@@ -288,12 +314,57 @@ class FakeSDWANClient:
         )
         return policy_id
 
+    async def get_nat_policies(self, target_id):
+        return [target_id], list(self._state.nat_policies)
+
+    def _create_nat_policy(self, payload):
+        policy_id = 1000 + len(self._state.nat_policies)
+        self._state.nat_policies.append(
+            NatPolicyResponse.model_validate(
+                {
+                    **payload,
+                    **payload["endpoint"],
+                    "policy_id": policy_id,
+                    "parents": [payload["parent"]],
+                    "order": str(policy_id),
+                    "ambiguous": False,
+                }
+            )
+        )
+        return policy_id
+
+    async def create_policies_bulk(self, kind, payloads):
+        if kind == "nat":
+            if self._state.lose_nat_bulk_response:
+                self._create_nat_policy(payloads[0])
+                raise SDWANCspBulkUnconfirmedError(
+                    "CSP bulk creation was not confirmed"
+                )
+            ids = [self._create_nat_policy(payload) for payload in payloads]
+        else:
+            self._state.created_fw_bulk_requests.append(payloads)
+            ids = []
+            for payload in payloads:
+                policy_id = 900 + len(self._state.policies) - 2
+                ids.append(policy_id)
+                self._state.policies.append(
+                    _policy(
+                        policy_id=policy_id,
+                        name=payload["name"],
+                        src_address_ids=[item["id"] for item in payload["src_address"]],
+                        dst_address_ids=[item["id"] for item in payload["dst_address"]],
+                        service_ids=payload["service"],
+                    )
+                )
+        return BulkPolicyCreateResponse(ids, RawHttpResponse(201, str(ids)))
+
     async def get_policies_by_ids(self, *, ids: list[int]) -> list[PolicyResponse]:
         return [policy for policy in self._state.policies if policy.policy_id in ids]
 
-    async def commit_full_state(
-        self, commit_name: str, commit_description: str
-    ) -> int:
+    async def commit_full_state(self, commit_name: str, commit_description: str) -> int:
+        if self._state.reject_next_commit:
+            self._state.reject_next_commit = False
+            raise SDWANCspHttpError("Commit rejected")
         self._state.commits.append((commit_name, commit_description))
         return len(self._state.commits)
 
@@ -321,4 +392,4 @@ class FakeSDWANClientFactory:
     def create(self, *, profile, credentials, vpc_id: str | None) -> FakeSDWANClient:
         del credentials
         self.state.client_connections.append((profile.id, vpc_id))
-        return FakeSDWANClient(self.state, vpc_id)
+        return FakeSDWANClient(self.state, vpc_id, profile.api_version)

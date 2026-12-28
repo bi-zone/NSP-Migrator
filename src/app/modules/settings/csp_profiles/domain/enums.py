@@ -3,6 +3,11 @@ from __future__ import annotations
 from enum import StrEnum
 
 
+class CSPApiVersion(StrEnum):
+    V1_7_6 = "1.7.6"
+    V26_2_0 = "26.2.0"
+
+
 class CertificateBundleFormat(StrEnum):
     """Declared ingest format for a client certificate bundle."""
 

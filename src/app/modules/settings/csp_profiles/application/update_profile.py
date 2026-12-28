@@ -13,6 +13,7 @@ from app.modules.settings.csp_profiles.application.mappers import (
     profile_to_dto,
 )
 from app.modules.settings.csp_profiles.domain.entities import CSPProfile
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 from app.modules.settings.csp_profiles.domain.exceptions import (
     CSPProfileNotFoundError,
     DuplicateCSPProfileNameError,
@@ -47,6 +48,7 @@ class UpdateProfileCommand:
     certificate_bundle: CertificateBundleDTO | UnsetType = field(
         default=UNSET, repr=False
     )
+    api_version: CSPApiVersion | UnsetType = UNSET
 
 
 class UpdateProfileUseCase:
@@ -108,6 +110,9 @@ class UpdateProfileUseCase:
             name=name,
             base_url=_value_or_none(command.base_url),
             username=_value_or_none(command.username),
+            api_version=command.api_version
+            if isinstance(command.api_version, CSPApiVersion)
+            else None,
             credential_metadata=(
                 credential_write.metadata if credential_write is not None else None
             ),
@@ -142,6 +147,7 @@ def _validate_command(command: UpdateProfileCommand) -> None:
         command.username,
         command.certificate_bundle,
         command.password,
+        command.api_version,
     )
     if all(isinstance(value, UnsetType) for value in values):
         raise InvalidCSPProfileError

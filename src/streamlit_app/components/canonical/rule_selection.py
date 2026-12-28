@@ -2,6 +2,8 @@
 
 import hashlib
 
+from streamlit.elements.arrow import DataframeState
+
 
 def row_indices_for_selected_ids(
     page_rule_ids: list[str],
@@ -15,7 +17,7 @@ def row_indices_for_selected_ids(
     ]
 
 
-def dataframe_selection_state(row_indices: list[int]) -> dict:
+def dataframe_selection_state(row_indices: list[int]) -> DataframeState:
     return {
         "selection": {
             "rows": row_indices,

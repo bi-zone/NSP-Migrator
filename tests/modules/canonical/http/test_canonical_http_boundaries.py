@@ -96,6 +96,7 @@ def test_get_snapshot_serializes_header_contract() -> None:
         "source_snapshot_id": response.json()["source_snapshot_id"],
         "normalizer_code": "cisco_asa",
         "normalizer_version": "1",
+        "nat_coverage_status": None,
         "status": "success",
         "zones_total": 1,
         "objects_total": 2,

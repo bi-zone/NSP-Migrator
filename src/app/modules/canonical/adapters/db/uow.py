@@ -1,4 +1,7 @@
 from app.infrastructure.db.uow import SQLAlchemyUnitOfWork
+from app.modules.canonical.adapters.db.interface_repository import (
+    SQLAlchemyCanonicalInterfaceRepository,
+)
 from app.modules.canonical.adapters.db.object_repository import (
     SQLAlchemyCanonicalObjectRepository,
 )
@@ -19,6 +22,7 @@ class CanonicalUoW(SQLAlchemyUnitOfWork, CanonicalUoWPort):
     def bind_repositories(self) -> None:
         if self.session is None:
             raise RuntimeError("CanonicalUoW session is not initialized")
+        self.interfaces = SQLAlchemyCanonicalInterfaceRepository(self.session)
         self.snapshots = SQLAlchemyCanonicalSnapshotRepository(self.session)
         self.zones = SQLAlchemyCanonicalZoneRepository(self.session)
         self.objects = SQLAlchemyCanonicalObjectRepository(self.session)

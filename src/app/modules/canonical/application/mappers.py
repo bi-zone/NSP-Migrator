@@ -12,6 +12,8 @@ from collections import defaultdict
 from uuid import UUID
 
 from app.modules.canonical.application.dto import (
+    CanonicalInterfaceDTO,
+    CanonicalInterfaceSummaryDTO,
     CanonicalIssueDTO,
     CanonicalObjectDTO,
     CanonicalObjectSummaryDTO,
@@ -29,6 +31,7 @@ from app.modules.canonical.domain import (
     CanonicalSnapshot,
     CanonicalZone,
 )
+from app.modules.canonical.domain.interface import CanonicalInterface
 
 
 def snapshot_to_dto(entity: CanonicalSnapshot) -> CanonicalSnapshotDTO:
@@ -39,6 +42,7 @@ def snapshot_to_dto(entity: CanonicalSnapshot) -> CanonicalSnapshotDTO:
         normalizer_code=entity.normalizer_code,
         normalizer_version=entity.normalizer_version,
         status=entity.status,
+        nat_coverage_status=entity.nat_coverage_status,
         zones_total=entity.zones_total,
         objects_total=entity.objects_total,
         rules_total=entity.rules_total,
@@ -171,4 +175,25 @@ def issue_to_dto(entity: CanonicalIssue) -> CanonicalIssueDTO:
         source_line_start=entity.source_line_start,
         source_line_end=entity.source_line_end,
         created_at=entity.created_at,
+    )
+
+
+def interface_to_dto(entity: CanonicalInterface) -> CanonicalInterfaceDTO:
+    return CanonicalInterfaceDTO(
+        id=entity.id,
+        canonical_snapshot_id=entity.canonical_snapshot_id,
+        interface_key=entity.interface_key,
+        name=entity.name,
+        hardware_name=entity.hardware_name,
+        addresses=entity.addresses,
+        zone_id=entity.zone_id,
+    )
+
+
+def interface_summary_to_dto(entity: CanonicalInterface) -> CanonicalInterfaceSummaryDTO:
+    return CanonicalInterfaceSummaryDTO(
+        id=entity.id,
+        interface_key=entity.interface_key,
+        name=entity.name,
+        addresses=entity.addresses,
     )

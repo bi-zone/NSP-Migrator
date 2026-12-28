@@ -1,4 +1,5 @@
 from app.modules.canonical.domain.enums import (
+    NatCoverageStatus,
     ObjectFamily,
     ObjectKind,
     OperandRole,
@@ -18,6 +19,7 @@ __all__ = [
     "CanonicalRuleOperand",
     "CanonicalSnapshot",
     "CanonicalZone",
+    "NatCoverageStatus",
     "ObjectFamily",
     "ObjectKind",
     "OperandRole",

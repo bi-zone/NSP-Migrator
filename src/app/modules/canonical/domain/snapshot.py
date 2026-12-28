@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from app.modules.canonical.domain.enums import SnapshotStatus
+from app.modules.canonical.domain.enums import NatCoverageStatus, SnapshotStatus
 
 
 @dataclass(slots=True)
@@ -23,6 +23,7 @@ class CanonicalSnapshot:
     rules_total: int
     issues_total: int
     created_at: datetime
+    nat_coverage_status: NatCoverageStatus | None = None
 
     @classmethod
     def create(
@@ -36,6 +37,7 @@ class CanonicalSnapshot:
         objects_total: int = 0,
         rules_total: int = 0,
         issues_total: int = 0,
+        nat_coverage_status: NatCoverageStatus | None = None,
     ) -> CanonicalSnapshot:
         return cls(
             # TODO:: consider shared factory helpers for uuid4/datetime.now(UTC)
@@ -49,5 +51,6 @@ class CanonicalSnapshot:
             objects_total=objects_total,
             rules_total=rules_total,
             issues_total=issues_total,
+            nat_coverage_status=nat_coverage_status,
             created_at=datetime.now(UTC),
         )

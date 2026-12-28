@@ -143,4 +143,5 @@ class MappingReader(MappingReaderPort):
             sdwan_target_id=result.mapping_scope.sdwan_target_id,
             rules_priority=SdwanRulePriority(result.mapping_scope.rules_priority),
             catalog_fingerprint=result.mapping_scope.catalog_fingerprint,
+            created_at=result.mapping_scope.created_at,
         )

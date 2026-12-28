@@ -46,7 +46,7 @@ def render_bulk_actions_toolbar(state: MappedRulesProjectionState) -> None:
             )
 
         with tab_auto_create:
-            _render_auto_create_tab(state.mapping_scope_id)
+            render_auto_create_tab(state.mapping_scope_id)
 
 
 def _render_assign_zone_tab(
@@ -110,15 +110,24 @@ def _render_assign_zone_tab(
             st.error(error_msg)
 
 
-def _render_auto_create_tab(mapping_scope_id) -> None:
-    _success_key = "mapped_rules_auto_create_success"
-    _error_key = "mapped_rules_auto_create_error"
+def render_auto_create_tab(mapping_scope_id: UUID, *, is_nat: bool = False) -> None:
+    _success_key = f"mapped_rules_auto_create_success_{mapping_scope_id}"
+    _error_key = f"mapped_rules_auto_create_error_{mapping_scope_id}"
 
-    st.write(
-        "Creates and automatically selects unresolved address and service entities on SD-WAN. "
-        "Zones are not auto-created."
-    )
-    if st.button("Auto-create unresolved", type="primary"):
+    if is_nat:
+        st.write(
+            "Создаёт недостающие адресные объекты и сервисы в CSP. "
+            "Для интерфейсов Any без сопоставления назначает все существующие зоны VPC. "
+            "Ручной выбор сохраняется."
+        )
+    else:
+        st.write(
+            "Creates and automatically selects unresolved address and service entities on SD-WAN. "
+            "Zones are not auto-created."
+        )
+    if st.button(
+        "Auto-create unresolved", type="primary", key=f"auto_create_{mapping_scope_id}"
+    ):
         try:
             with st.spinner("Trying to create unresolved..."):
                 result = run_async(
@@ -137,6 +146,13 @@ def _render_auto_create_tab(mapping_scope_id) -> None:
                 f"failed={result.failed_selects}\n"
                 f"\n - {fails_string}"
             )
+            if is_nat:
+                st.session_state[_success_key] = (
+                    f"Сопоставлено объектов — {result.success_selects}. "
+                    f"Назначены все зоны для интерфейсов Any — {result.assigned_any_sides}."
+                )
+                if result.errors:
+                    st.session_state[_error_key] = "\n".join(result.errors)
             st.rerun()
 
         except Exception as error:

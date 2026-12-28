@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
 
 from app.modules.trace.domain.enums import TraceCanonicalKind
-
 
 ROLE_LABELS = {
     "src_zone": "Source zone",
@@ -24,6 +24,9 @@ ROLE_LABELS = {
 
 KIND_LABELS = {
     "rule": "Rule",
+    "nat_rule": "NAT rule",
+    "nat_rule_operand": "NAT match condition",
+    "nat_translation": "NAT translation",
     "object": "Object",
     "object_member": "Group member",
     "zone": "Zone",
@@ -89,7 +92,8 @@ def build_canonical_url(
     }
     if context_rule_id:
         params["context_rule_id"] = context_rule_id
-    return f"/canonical-rules?{urlencode(params)}"
+    page = "canonical-nat-rules" if canonical_kind == "nat_rule" else "canonical-rules"
+    return f"/{page}?{urlencode(params)}"
 
 
 def parse_trace_deep_link(params: Mapping[str, str]) -> TraceDeepLink | None:

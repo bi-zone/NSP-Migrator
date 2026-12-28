@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from enum import StrEnum
@@ -40,6 +41,7 @@ from app.modules.mapping.application.get_sdwan_addr_objects import (
 from app.modules.mapping.application.get_sdwan_services import GetSdwanServicesQuery
 from app.modules.mapping.application.get_sdwan_zones import GetSdwanZonesQuery
 from streamlit_app.components.execute.coverage_details import render_coverage_details
+from streamlit_app.components.execute.nat import render_nat_execute
 from streamlit_app.components.mapped_rules.utils import (
     StatusStyleColor,
     status_cell_style,
@@ -56,7 +58,9 @@ from streamlit_app.services.use_cases import (
     run_async,
 )
 from streamlit_app.services.utils import build_map_by_field, normalize_key_map
-from streamlit_app.session.context import context_as_dict, get_context
+from streamlit_app.session.context import SessionContext, context_as_dict, get_context
+
+logger = logging.getLogger(__name__)
 
 PREPARED_EXECUTE_PLAN_RESULT_KEY = "prepared_execute_plan_result_key"
 PUSH_RULES_RESULT_KEY = "push_rules_result_key"
@@ -102,10 +106,20 @@ class FailedPushRuleRow:
     error: str
 
 
+def page():
+    return st.Page(render, title="Execute rules", icon="🚀", url_path="execute-rules")
+
+
 def render() -> None:
     st.title("Execute rules")
     context = get_context()
+    if context.nat_mapping_scope_id is not None:
+        render_nat_execute(context.nat_mapping_scope_id)
+        return
+    _render_fw_execute(context)
 
+
+def _render_fw_execute(context: SessionContext) -> None:
     if context.mapping_scope_id is None:
         st.info(
             "Mapping scope is missing. Run 'Migrate selected rules' on Canonical page."
@@ -140,30 +154,28 @@ def render() -> None:
         PREPARED_EXECUTE_PLAN_RESULT_KEY, None
     )
     if not prepare_plan_result:
-        # -- prepare execute plan from mapping scope
-        prep_btn_placeholder = st.empty()
-        if prep_btn_placeholder.button("Prepare execute plan", type="primary"):
-            try:
-                prep_btn_placeholder.button(
-                    "Preparing...", icon="spinner", disabled=True
-                )
-
-                prepared: PrepareExecutePlanResult = run_async(
+        if not st.button("Prepare execute plan", type="primary"):
+            return
+        try:
+            with st.spinner("Preparing execute plan..."):
+                prepared = run_async(
                     get_prepare_execute_plan().execute(
                         PrepareExecutePlanCommand(
-                            mapping_scope_id=context.mapping_scope_id,
+                            mapping_scope_id=context.mapping_scope_id
                         )
                     )
                 )
-                context.execute_plan_id = prepared.id
-                st.session_state[PREPARED_EXECUTE_PLAN_RESULT_KEY] = prepared
-                st.rerun()
-
-            except Exception as e:
-                st.error(f"Error through preparing execute plan: {e}")
-                return
-        else:
+        except Exception as error:
+            logger.warning(
+                "[FW-PREPARE-DEBUG] scope_id=%s stage=failed error=%s",
+                context.mapping_scope_id,
+                type(error).__name__,
+            )
+            st.error(f"Error through preparing execute plan: {error}")
             return
+        context.execute_plan_id = prepared.id
+        st.session_state[PREPARED_EXECUTE_PLAN_RESULT_KEY] = prepared
+        st.rerun()
 
     assert prepare_plan_result is not None
     _render_prepare_execute_result(prepare_plan_result)
@@ -180,7 +192,6 @@ def render() -> None:
 
 
 def _load_sdwan_objects_state() -> SdwanObjectsState:
-
     context = get_context()
     mapping_scope_id = context.mapping_scope_id
     if mapping_scope_id is None:
@@ -310,7 +321,6 @@ def _render_prepare_execute_result(
 
 
 def _render_push_rules_panel(preparing_result: PrepareExecutePlanResult) -> None:
-
     if preparing_result.new_rules == 0:
         st.warning("No valid rules for applying on SD-WAN")
         return
@@ -425,7 +435,6 @@ def _render_sdwan_rules_table(rules: list[SdwanRuleDTO]) -> None:
 
 
 def _build_sdwan_rules_rows(rules: list[SdwanRuleDTO]) -> list[SdwanRuleTableRow]:
-
     sdwan_objects_state: SdwanObjectsState = _load_sdwan_objects_state()
     rows: list[SdwanRuleTableRow] = []
 
@@ -475,7 +484,6 @@ def _build_sdwan_rules_rows(rules: list[SdwanRuleDTO]) -> list[SdwanRuleTableRow
 def _build_sdwan_rules_rows_from_execute_plan_rules(
     plan_rules: list[ExecutePlanRule],
 ) -> list[SdwanRuleTableRow]:
-
     sdwan_objects_state: SdwanObjectsState = _load_sdwan_objects_state()
     rows: list[SdwanRuleTableRow] = []
 
@@ -543,7 +551,6 @@ def _render_matched_rules_paired_tables(
     *,
     planned_rules_selection_key: str | None = None,
 ) -> ExecutePlanRule | None:
-
     # prepare objects lists
     sdwan_rules_cache_hash_key: str = (
         f"sdwan_rules_{json_hash([str(rule.id) for rule in plan_rules])}"
@@ -647,7 +654,6 @@ def _render_plan_rules_section(
     match_status: RuleMatchStatus,
     render_tables_func: Callable[[list[ExecutePlanRule]], None],
 ) -> None:
-
     cache_key = f"rules_{execute_plan_id}_{match_status}"
     if cache_key not in st.session_state:
         with st.spinner("Loading rules..."):

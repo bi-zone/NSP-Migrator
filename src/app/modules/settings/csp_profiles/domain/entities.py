@@ -6,6 +6,7 @@ from typing import Self
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID, uuid4
 
+from app.modules.settings.csp_profiles.domain.enums import CSPApiVersion
 from app.modules.settings.csp_profiles.domain.exceptions import (
     InvalidCSPProfileError,
 )
@@ -26,9 +27,17 @@ class CSPProfile:
     created_at: datetime
     updated_at: datetime
     credential_metadata: StoredCredentialMetadata | None = None
+    api_version: CSPApiVersion = CSPApiVersion.V1_7_6
 
     @classmethod
-    def create(cls, *, name: str, base_url: str, username: str) -> Self:
+    def create(
+        cls,
+        *,
+        name: str,
+        base_url: str,
+        username: str,
+        api_version: CSPApiVersion = CSPApiVersion.V1_7_6,
+    ) -> Self:
         now = datetime.now(UTC)
         return cls(
             id=uuid4(),
@@ -38,6 +47,7 @@ class CSPProfile:
             is_active=True,
             created_at=now,
             updated_at=now,
+            api_version=api_version,
         )
 
     @property
@@ -59,6 +69,7 @@ class CSPProfile:
         base_url: str | None = None,
         username: str | None = None,
         credential_metadata: StoredCredentialMetadata | None = None,
+        api_version: CSPApiVersion | None = None,
     ) -> Self:
         updated_name = (
             self.name if name is None else _required_trimmed(name, maximum=128)
@@ -78,6 +89,7 @@ class CSPProfile:
             username=updated_username,
             updated_at=datetime.now(UTC),
             credential_metadata=credential_metadata or self.credential_metadata,
+            api_version=api_version or self.api_version,
         )
 
 

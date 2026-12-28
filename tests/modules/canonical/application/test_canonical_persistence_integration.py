@@ -49,8 +49,8 @@ from app.modules.canonical.application.use_cases.get_latest_snapshot_for_source 
 )
 from app.modules.canonical.application.use_cases.save_canonical_snapshot import (
     SaveCanonicalSnapshotCommand,
-    SaveCanonicalSnapshotUseCase,
 )
+from app.modules.canonical.di.container import CanonicalModuleContainer
 from app.modules.canonical.domain import (
     CanonicalRule,
     CanonicalRuleOperand,
@@ -202,12 +202,12 @@ async def test_detail_reads_enforce_snapshot_boundaries_and_missing_snapshot_err
 @pytest.mark.asyncio
 async def test_save_is_idempotent_for_successful_source_and_normalizer_key(
     canonical_scenario_factory: Callable[..., object],
-    canonical_uow_factory: Callable[[], CanonicalUoW],
+    canonical_container: CanonicalModuleContainer,
     db_session: AsyncSession,
 ) -> None:
     """Reuse a successful snapshot without duplicating its persisted graph."""
     scenario: CanonicalScenario = await canonical_scenario_factory(label="idem")
-    result = await SaveCanonicalSnapshotUseCase(canonical_uow_factory()).execute(
+    result = await canonical_container.save_canonical_snapshot_use_case().execute(
         SaveCanonicalSnapshotCommand(
             source_snapshot_id=scenario.source_snapshot_id,
             normalizer_code="canonical_test",
@@ -241,7 +241,7 @@ async def test_save_is_idempotent_for_successful_source_and_normalizer_key(
 @pytest.mark.asyncio
 async def test_save_rolls_back_whole_graph_when_operand_constraint_fails(
     canonical_scenario_factory: Callable[..., object],
-    canonical_uow_factory: Callable[[], CanonicalUoW],
+    canonical_container: CanonicalModuleContainer,
     db_session: AsyncSession,
 ) -> None:
     """Prove header and children do not commit after a late graph write failure."""
@@ -260,7 +260,7 @@ async def test_save_rolls_back_whole_graph_when_operand_constraint_fails(
     )
 
     with pytest.raises(IntegrityError):
-        await SaveCanonicalSnapshotUseCase(canonical_uow_factory()).execute(
+        await canonical_container.save_canonical_snapshot_use_case().execute(
             SaveCanonicalSnapshotCommand(
                 source_snapshot_id=scenario.source_snapshot_id,
                 normalizer_code="canonical_test",

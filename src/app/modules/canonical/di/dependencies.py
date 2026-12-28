@@ -28,6 +28,10 @@ from app.modules.canonical.application.use_cases.get_canonical_zone import (
 from app.modules.canonical.application.use_cases.get_canonical_zones import (
     GetCanonicalZonesUseCase,
 )
+from app.modules.canonical.application.use_cases.get_interface_catalog import (
+    GetCanonicalInterfacesUseCase,
+    GetCanonicalInterfaceUseCase,
+)
 from app.modules.canonical.application.use_cases.save_canonical_snapshot import (
     SaveCanonicalSnapshotUseCase,
 )
@@ -96,3 +100,15 @@ def get_canonical_rule_scope_use_case(
     container: CanonicalModuleContainer = Depends(get_canonical_module_container),
 ) -> GetCanonicalRuleScopeUseCase:
     return container.get_canonical_rule_scope_use_case()
+
+
+def get_canonical_interfaces_use_case(
+    container: CanonicalModuleContainer = Depends(get_canonical_module_container),
+) -> GetCanonicalInterfacesUseCase:
+    return container.get_canonical_interfaces_use_case()
+
+
+def get_canonical_interface_use_case(
+    container: CanonicalModuleContainer = Depends(get_canonical_module_container),
+) -> GetCanonicalInterfaceUseCase:
+    return container.get_canonical_interface_use_case()

@@ -58,3 +58,11 @@ class OperandRole(StrEnum):
     SRC_OBJECT = "src_object"
     DST_OBJECT = "dst_object"
     SERVICE = "service"
+
+
+class NatCoverageStatus(StrEnum):
+    """Extent of the NAT analysis recorded for a snapshot."""
+
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+    UNSUPPORTED = "unsupported"

@@ -29,12 +29,17 @@ from app.modules.canonical.application.use_cases.get_canonical_zone import (
 from app.modules.canonical.application.use_cases.get_canonical_zones import (
     GetCanonicalZonesUseCase,
 )
+from app.modules.canonical.application.use_cases.get_interface_catalog import (
+    GetCanonicalInterfacesUseCase,
+    GetCanonicalInterfaceUseCase,
+)
 from app.modules.canonical.application.use_cases.get_latest_snapshot_for_source import (
     GetLatestCanonicalSnapshotForSourceUseCase,
 )
 from app.modules.canonical.application.use_cases.save_canonical_snapshot import (
     SaveCanonicalSnapshotUseCase,
 )
+from app.modules.canonical.nat.di.container import CanonicalNatModuleContainer
 
 
 class CanonicalModuleContainer(DeclarativeContainer):
@@ -42,9 +47,18 @@ class CanonicalModuleContainer(DeclarativeContainer):
 
     uow = providers.Factory(CanonicalUoW, session_factory=session_factory)
 
+    nat = providers.Container(CanonicalNatModuleContainer, session_factory=session_factory)
+
+    get_canonical_nat_stages_use_case = nat.get_stages_use_case
+    get_canonical_nat_rule_sets_use_case = nat.get_rule_sets_use_case
+    get_canonical_nat_rules_use_case = nat.get_rules_use_case
+    get_canonical_nat_rule_use_case = nat.get_rule_use_case
+
     save_canonical_snapshot_use_case = providers.Factory(
-        SaveCanonicalSnapshotUseCase, uow=uow
+        SaveCanonicalSnapshotUseCase, uow=uow, save_canonical_nat=nat.save_canonical_nat_use_case
     )
+    get_canonical_interfaces_use_case = providers.Factory(GetCanonicalInterfacesUseCase, uow=uow)
+    get_canonical_interface_use_case = providers.Factory(GetCanonicalInterfaceUseCase, uow=uow)
     get_canonical_snapshot_use_case = providers.Factory(
         GetCanonicalSnapshotUseCase, uow=uow
     )

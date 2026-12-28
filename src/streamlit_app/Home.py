@@ -36,6 +36,18 @@ def main() -> None:
     )
     _inject_custom_css()
 
+    fw_page = st.Page(
+        canonical_rules.render,
+        title="Canonical rules",
+        icon="📋",
+        url_path="canonical-rules",
+    )
+    nat_page = st.Page(
+        canonical_rules.render_legacy_nat,
+        title="Canonical NAT rules",
+        url_path="canonical-nat-rules",
+        visibility="hidden",
+    )
     pages = [
         st.Page(
             upload_rules.render,
@@ -50,24 +62,10 @@ def main() -> None:
             icon="🧭",
             url_path="trace-rules",
         ),
-        st.Page(
-            canonical_rules.render,
-            title="Canonical rules",
-            icon="📋",
-            url_path="canonical-rules",
-        ),
-        st.Page(
-            mapped_rules.render,
-            title="Mapped rules",
-            icon="🧭",
-            url_path="mapped-rules",
-        ),
-        st.Page(
-            execute_rules.render,
-            title="Execute rules",
-            icon="🚀",
-            url_path="execute-rules",
-        ),
+        fw_page,
+        nat_page,
+        mapped_rules.page(),
+        execute_rules.page(),
         st.Page(
             reports.render,
             title="Reports",

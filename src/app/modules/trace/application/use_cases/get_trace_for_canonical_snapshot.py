@@ -21,5 +21,7 @@ class GetTraceForCanonicalSnapshotUseCase:
             canonical_kind=query.canonical_kind,
             limit=query.limit,
             offset=query.offset,
+            canonical_kinds=query.canonical_kinds,
+            entity_ids=query.entity_ids,
         )
         return [TraceRecordDTO.from_entity(r) for r in rows]

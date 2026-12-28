@@ -7,9 +7,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.fastapi.querying import PaginationResponse
 from app.modules.reports.domain.enums import (
+    ReportKind,
     ReportRuleAction,
     ReportRuleMigrationResult,
 )
+from app.modules.reports.domain.value_objects import NatReportDetails
 
 
 class CSPProfileHeaderResponse(BaseModel):
@@ -27,6 +29,7 @@ class ReportHeaderResponse(BaseModel):
 
     id: UUID = Field(description="Report identifier.")
     title: str = Field(description="Migration report name.")
+    kind: ReportKind = ReportKind.FW
     csp_profile: CSPProfileHeaderResponse = Field(
         description="CSP profile used for the migration."
     )
@@ -56,12 +59,10 @@ class ReportHeadersListResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class ReportRuleResponse(BaseModel):
+class ReportRuleValuesResponse(BaseModel):
     """One saved policy outcome in a migration report."""
 
     policy_name: str = Field(description="Saved policy name.")
-    action: ReportRuleAction = Field(description="Saved policy action.")
-    priority: int = Field(description="Saved policy priority.")
     src_zone_names: list[str] = Field(description="Saved source-zone names.")
     dst_zone_names: list[str] = Field(description="Saved destination-zone names.")
     src_addr_values: list[str] = Field(description="Saved source-address values.")
@@ -75,10 +76,23 @@ class ReportRuleResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ReportRuleResponse(ReportRuleValuesResponse):
+    action: ReportRuleAction = Field(description="Saved policy action.")
+    priority: int = Field(description="Saved policy priority.")
+
+
+class NatReportRuleResponse(ReportRuleValuesResponse):
+    position: int = Field(
+        description="Position in the NAT execute plan.",
+        validation_alias="priority",
+    )
+    nat_details: NatReportDetails
+
+
 class ReportRulesListResponse(BaseModel):
     """Paginated saved policy outcomes for one migration report."""
 
-    rules: list[ReportRuleResponse] = Field(
+    rules: list[ReportRuleResponse | NatReportRuleResponse] = Field(
         description="Policies matching the report-rule filters."
     )
     pagination: PaginationResponse = Field(

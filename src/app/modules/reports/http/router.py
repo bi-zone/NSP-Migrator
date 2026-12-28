@@ -28,6 +28,7 @@ from app.modules.reports.http.query_params import (
     ReportRulesQueryParams,
 )
 from app.modules.reports.http.schemas import (
+    NatReportRuleResponse,
     ReportHeaderResponse,
     ReportHeadersListResponse,
     ReportRuleResponse,
@@ -107,7 +108,12 @@ async def list_report_rules(
         query=params.to_application_query(report_id)
     )
     return ReportRulesListResponse(
-        rules=[ReportRuleResponse.model_validate(rule) for rule in result.rules],
+        rules=[
+            NatReportRuleResponse.model_validate(rule)
+            if rule.nat_details is not None
+            else ReportRuleResponse.model_validate(rule)
+            for rule in result.rules
+        ],
         pagination=PaginationResponse.model_validate(
             result.pagination,
         ),

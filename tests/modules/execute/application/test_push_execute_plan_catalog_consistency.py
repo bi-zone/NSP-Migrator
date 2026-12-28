@@ -76,6 +76,8 @@ class _MappingReaderStub:
 
 
 class _GatewayStub:
+    supports_bulk = False
+
     def __init__(
         self,
         catalog: SdwanFullCatalog,
@@ -125,7 +127,7 @@ class _GatewayProviderStub:
         self.acquire_calls = 0
 
     @asynccontextmanager
-    async def acquire(self, profile_id: UUID, vpc_id: str):
+    async def acquire(self, profile_id: UUID, vpc_id: str, *, scope_created_at=None):
         self.acquire_calls += 1
         yield self._gateway
 
@@ -347,7 +349,10 @@ async def test_push_marks_plan_executed_and_rejects_repeat_after_partial_failure
 
 
 @pytest.mark.asyncio
-async def test_push_marks_plan_executed_when_every_policy_creation_fails() -> None:
+@pytest.mark.parametrize("supports_bulk", [False, True])
+async def test_push_marks_plan_executed_when_every_policy_creation_fails(
+    supports_bulk: bool,
+) -> None:
     catalog = _catalog(zone_name="LAN")
     plan = _plan(catalog)
     failed_rule = _new_rule(plan)
@@ -362,6 +367,7 @@ async def test_push_marks_plan_executed_when_every_policy_creation_fails() -> No
             )
         ],
     )
+    gateway.supports_bulk = supports_bulk
     repository = _ExecuteRepositoryStub(plan, [failed_rule])
     use_case = PushExecutePlanRulesUseCase(
         execute_repo=repository,  # type: ignore[arg-type]
@@ -370,7 +376,13 @@ async def test_push_marks_plan_executed_when_every_policy_creation_fails() -> No
         reports_writer=_ReportsWriterStub(),  # type: ignore[arg-type]
     )
 
-    await use_case.execute(PushExecutePlanRulesCommand(execute_plan_id=plan.id))
+    command = PushExecutePlanRulesCommand(execute_plan_id=plan.id)
+    if supports_bulk:
+        with pytest.raises(ConflictError, match="SD-WAN rejected policy"):
+            await use_case.execute(command)
+    else:
+        await use_case.execute(command)
+    assert gateway.commit_calls == (0 if supports_bulk else 1)
 
     assert repository._plan.push_status == ExecutePlanPushStatus.EXECUTED
     assert repository._rules[0].push_status == RulePushStatus.FAILED

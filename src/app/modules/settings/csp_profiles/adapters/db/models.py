@@ -30,6 +30,7 @@ class CSPProfileModel(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     base_url: Mapped[str] = mapped_column(Text, nullable=False)
     username: Mapped[str] = mapped_column(String(255), nullable=False)
+    api_version: Mapped[str] = mapped_column(String(6), server_default="1.7.6")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 

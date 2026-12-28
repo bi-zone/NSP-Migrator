@@ -7,7 +7,10 @@ from fastapi import UploadFile
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
 
-from app.modules.settings.csp_profiles.domain.enums import CertificateBundleFormat
+from app.modules.settings.csp_profiles.domain.enums import (
+    CertificateBundleFormat,
+    CSPApiVersion,
+)
 
 
 async def read_certificate_upload(
@@ -44,6 +47,7 @@ class CSPProfileResponse(BaseModel):
     name: str
     base_url: str
     username: str
+    api_version: CSPApiVersion
     auth_type: str
     has_password: bool
     has_certificate: bool

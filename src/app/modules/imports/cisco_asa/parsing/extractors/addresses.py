@@ -17,6 +17,15 @@ class AddressExtractionResult:
     address_objects: list[ParsedAddressObject]
 
 
+def _subnet_payload(parts: list[str]) -> dict:
+    if len(parts) >= 3:
+        return {"type": "subnet", "ip": parts[1], "mask": parts[2]}
+    if len(parts) == 2 and "/" in parts[1]:
+        ip, mask = parts[1].split("/", 1)
+        return {"type": "subnet", "ip": ip, "mask": mask}
+    return {}
+
+
 def _parse_object_network_children(children: list[str]) -> dict:
     """Parse indented body lines under object network NAME.
 
@@ -32,21 +41,19 @@ def _parse_object_network_children(children: list[str]) -> dict:
             payload["type"] = "host"
             payload["ip"] = line.split(maxsplit=1)[1].strip()
         elif low.startswith("subnet "):
-            parts = line.split()
-            if len(parts) >= 3:
-                payload["type"] = "subnet"
-                payload["ip"] = parts[1]
-                payload["mask"] = parts[2]
+            payload.update(_subnet_payload(line.split()))
         elif low.startswith("range "):
             parts = line.split()
             if len(parts) >= 3:
                 payload["type"] = "range"
                 payload["start"] = parts[1]
                 payload["end"] = parts[2]
-        elif low.startswith("fqdn"):
+        elif low.startswith("fqdn "):
             parts = line.split()
             payload["type"] = "fqdn"
             payload["name"] = parts[-1]
+            if len(parts) == 3 and parts[1].lower() in {"v4", "v6"}:
+                payload["ip_version"] = int(parts[1][1])
         elif low.startswith("description "):
             payload["description"] = line.split(maxsplit=1)[1].strip()
         else:
@@ -95,9 +102,7 @@ def _merge_object_network_declarations(
         merged["description"] = descriptions[-1]
 
     raw_lines = [
-        line
-        for _, payload in declarations
-        for line in payload.get("raw_lines") or []
+        line for _, payload in declarations for line in payload.get("raw_lines") or []
     ]
     if raw_lines:
         merged["raw_lines"] = raw_lines
@@ -124,11 +129,11 @@ def _parse_object_group_network_children(children: list[str]) -> dict:
             name = line.split(maxsplit=2)[2].strip()
             payload["members"].append({"type": "object", "name": name})
         elif low.startswith("network-object "):
-            parts = line.split()
-            if len(parts) >= 3:
-                payload["members"].append(
-                    {"type": "subnet", "ip": parts[1], "mask": parts[2]}
-                )
+            member = _subnet_payload(line.split())
+            if member:
+                payload["members"].append(member)
+            else:
+                payload.setdefault("raw_lines", []).append(line)
         elif low.startswith("group-object "):
             name = line.split(maxsplit=1)[1].strip()
             payload["members"].append({"type": "group", "name": name})
@@ -137,6 +142,14 @@ def _parse_object_group_network_children(children: list[str]) -> dict:
         else:
             payload.setdefault("raw_lines", []).append(line)
     return payload
+
+
+def _resolve_aliases(payload: dict, aliases: dict[str, str]) -> None:
+    for key in ("ip", "start", "end"):
+        if key in payload:
+            payload[key] = aliases.get(payload[key], payload[key])
+    for member in payload.get("members", ()):
+        _resolve_aliases(member, aliases)
 
 
 class AddressExtractor:
@@ -195,4 +208,6 @@ class AddressExtractor:
                 )
             )
 
+        for item in results:
+            _resolve_aliases(item.payload, index.address_aliases)
         return AddressExtractionResult(address_objects=results)

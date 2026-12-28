@@ -32,8 +32,10 @@ class SQLAlchemyTraceRawToCanonicalRepository(
         *,
         canonical_snapshot_id: UUID,
         canonical_kind: TraceCanonicalKind | None = None,
-        limit: int = 1000,
+        limit: int | None = 1000,
         offset: int = 0,
+        canonical_kinds: tuple[TraceCanonicalKind, ...] | None = None,
+        entity_ids: tuple[UUID, ...] | None = None,
     ) -> list[TraceRawToCanonicalRecord]:
         return await self._list_by_snapshot_filter(
             models.TraceRawToCanonicalModel.canonical_snapshot_id,
@@ -41,6 +43,8 @@ class SQLAlchemyTraceRawToCanonicalRepository(
             canonical_kind=canonical_kind,
             limit=limit,
             offset=offset,
+            canonical_kinds=canonical_kinds,
+            entity_ids=entity_ids,
         )
 
     async def get_by_source_snapshot(
@@ -108,8 +112,10 @@ class SQLAlchemyTraceRawToCanonicalRepository(
         snapshot_id: UUID,
         *,
         canonical_kind: TraceCanonicalKind | None,
-        limit: int,
+        limit: int | None,
         offset: int,
+        canonical_kinds: tuple[TraceCanonicalKind, ...] | None = None,
+        entity_ids: tuple[UUID, ...] | None = None,
     ) -> list[TraceRawToCanonicalRecord]:
         q = select(models.TraceRawToCanonicalModel).where(
             snapshot_column == snapshot_id
@@ -118,11 +124,20 @@ class SQLAlchemyTraceRawToCanonicalRepository(
             q = q.where(
                 models.TraceRawToCanonicalModel.canonical_kind == canonical_kind.value
             )
+        if canonical_kinds is not None:
+            q = q.where(
+                models.TraceRawToCanonicalModel.canonical_kind.in_(
+                    [kind.value for kind in canonical_kinds]
+                )
+            )
+        if entity_ids is not None:
+            q = q.where(models.TraceRawToCanonicalModel.canonical_id.in_(entity_ids))
         q = (
             q.order_by(
                 models.TraceRawToCanonicalModel.source_line_start.asc(),
                 models.TraceRawToCanonicalModel.source_line_end.asc(),
                 models.TraceRawToCanonicalModel.created_at.asc(),
+                models.TraceRawToCanonicalModel.id.asc(),
             )
             .limit(limit)
             .offset(offset)

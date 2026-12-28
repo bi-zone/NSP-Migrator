@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -17,6 +17,10 @@ from app.modules.canonical.domain import (
     CanonicalSnapshot,
     CanonicalZone,
     SnapshotStatus,
+)
+from app.modules.canonical.nat.application.graph import CanonicalNatGraph
+from app.modules.canonical.nat.application.use_cases.save_canonical_nat import (
+    SaveCanonicalNatUseCase,
 )
 from app.modules.canonical.ports.uow import CanonicalUoWPort
 
@@ -34,6 +38,7 @@ class SaveCanonicalSnapshotCommand:
     rules: list[CanonicalRule]
     operands: list[CanonicalRuleOperand]
     issues: list[CanonicalIssue]
+    nat: CanonicalNatGraph | None = None
 
 
 @dataclass(slots=True)
@@ -56,10 +61,13 @@ class SaveCanonicalSnapshotUseCase:
     snapshot for the same (source_snapshot_id, normalizer_code, version) key.
     """
 
-    def __init__(self, uow: CanonicalUoWPort) -> None:
+    def __init__(
+        self, uow: CanonicalUoWPort, *, save_canonical_nat: SaveCanonicalNatUseCase
+    ) -> None:
         self.uow = uow
+        self._save_canonical_nat = save_canonical_nat
 
-    @async_transactional()
+    @async_transactional(uc_for_reuse_session=["_save_canonical_nat"])
     async def execute(
         self, command: SaveCanonicalSnapshotCommand
     ) -> SaveCanonicalSnapshotResult:
@@ -79,6 +87,7 @@ class SaveCanonicalSnapshotUseCase:
             normalizer_code=command.normalizer_code,
             normalizer_version=command.normalizer_version,
             status=SnapshotStatus.PENDING,
+            nat_coverage_status=command.nat.coverage_status if command.nat is not None else None,
         )
 
         # persist snapshot header first so children can reference it as FK
@@ -91,7 +100,7 @@ class SaveCanonicalSnapshotUseCase:
                 normalizer_code=command.normalizer_code,
                 normalizer_version=command.normalizer_version,
             )
-            if existing is not None:
+            if existing is not None and existing.status == SnapshotStatus.SUCCESS:
                 return SaveCanonicalSnapshotResult(
                     canonical_snapshot_id=existing.id,
                     created=False,
@@ -164,6 +173,11 @@ class SaveCanonicalSnapshotUseCase:
         await self.uow.zones.bulk_save(zones)
         await self.uow.objects.bulk_save(objects)
         await self.uow.objects.bulk_save_members(command.object_members)
+        if command.nat is not None:
+            await self.uow.interfaces.bulk_save(
+                [replace(row, canonical_snapshot_id=snapshot.id) for row in command.nat.interfaces]
+            )
+            await self._save_canonical_nat.execute(snapshot.id, command.nat)
         await self.uow.rules.bulk_save(rules)
         await self.uow.rules.bulk_save_operands(command.operands)
         await self.uow.snapshots.save_issues(issues)

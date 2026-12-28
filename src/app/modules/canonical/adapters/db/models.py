@@ -24,6 +24,10 @@ from app.infrastructure.db.base import Base, UUIDPrimaryKeyMixin
 class CanonicalSnapshotModel(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "canonical_snapshot"
     __table_args__ = (
+        CheckConstraint(
+            "nat_coverage_status IN ('complete', 'partial', 'unsupported')",
+            name="ck_canonical_snapshot_nat_coverage",
+        ),
         UniqueConstraint(
             "source_snapshot_id",
             "normalizer_code",
@@ -40,6 +44,7 @@ class CanonicalSnapshotModel(Base, UUIDPrimaryKeyMixin):
     normalizer_code: Mapped[str] = mapped_column(String(64), nullable=False)
     normalizer_version: Mapped[str] = mapped_column(String(32), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False)
+    nat_coverage_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     zones_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     objects_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rules_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -74,6 +79,11 @@ class CanonicalIssueModel(Base, UUIDPrimaryKeyMixin):
 
 class CanonicalZoneModel(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "canonical_zone"
+    __table_args__ = (
+        UniqueConstraint(
+            "canonical_snapshot_id", "id", name="uq_canonical_zone_snapshot_id"
+        ),
+    )
 
     canonical_snapshot_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("canonical_snapshot.id", ondelete="CASCADE"),
@@ -88,6 +98,11 @@ class CanonicalZoneModel(Base, UUIDPrimaryKeyMixin):
 
 class CanonicalObjectModel(Base, UUIDPrimaryKeyMixin):
     __tablename__ = "canonical_object"
+    __table_args__ = (
+        UniqueConstraint(
+            "canonical_snapshot_id", "id", name="uq_canonical_object_snapshot_id"
+        ),
+    )
 
     canonical_snapshot_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("canonical_snapshot.id", ondelete="CASCADE"),

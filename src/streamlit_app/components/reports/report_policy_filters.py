@@ -6,8 +6,17 @@ from dataclasses import dataclass
 
 import streamlit as st
 
-from app.modules.reports.domain.enums import ReportRuleMigrationResult
+from app.modules.reports.domain.enums import (
+    FW_MIGRATION_RESULTS,
+    ReportRuleMigrationResult,
+)
 from app.modules.reports.ports.report_repository import ReportRuleFilters
+
+_NAT_POLICY_RESULTS = tuple(
+    result
+    for result in ReportRuleMigrationResult
+    if result != ReportRuleMigrationResult.COMBINED
+)
 
 REPORT_RULES_PAGE_STATE_KEY = "report_rules_page"
 
@@ -23,9 +32,18 @@ class ReportPolicyListControls:
     filters: ReportRuleFilters
 
 
-def render_report_policy_list_controls() -> ReportPolicyListControls:
+def render_report_policy_list_controls(
+    *, is_nat: bool = False
+) -> ReportPolicyListControls:
     """Render filters for the saved policy outcomes of the selected report."""
     _ensure_state()
+    options = _NAT_POLICY_RESULTS if is_nat else FW_MIGRATION_RESULTS
+    selected = st.session_state[_MIGRATION_RESULTS_STATE_KEY]
+    if any(result not in options for result in selected):
+        st.session_state[_MIGRATION_RESULTS_STATE_KEY] = [
+            result for result in selected if result in options
+        ]
+        _reset_page()
 
     with st.container(border=True):
         title_column, reset_column = st.columns([4, 1])
@@ -63,7 +81,7 @@ def render_report_policy_list_controls() -> ReportPolicyListControls:
         with result_column:
             st.multiselect(
                 "Migration result",
-                options=list(ReportRuleMigrationResult),
+                options=options,
                 format_func=lambda result: result.value,
                 key=_MIGRATION_RESULTS_STATE_KEY,
                 placeholder="All results",
@@ -74,7 +92,9 @@ def render_report_policy_list_controls() -> ReportPolicyListControls:
         filters=ReportRuleFilters(
             search_by_policy_name=_normalized_string(_POLICY_NAME_SEARCH_STATE_KEY),
             search_by_object_value=_normalized_string(_OBJECT_VALUE_SEARCH_STATE_KEY),
-            migration_results=tuple(st.session_state[_MIGRATION_RESULTS_STATE_KEY]),
+            # Exclude merged directions before the repository counts and pages rows.
+            migration_results=tuple(st.session_state[_MIGRATION_RESULTS_STATE_KEY])
+            or (_NAT_POLICY_RESULTS if is_nat else ()),
         )
     )
 

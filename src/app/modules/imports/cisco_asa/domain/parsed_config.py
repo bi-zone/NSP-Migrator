@@ -7,6 +7,11 @@ from app.modules.imports.cisco_asa.domain.enums import (
     AclUsageType,
     ProtocolOperandKind,
 )
+from app.modules.imports.cisco_asa.domain.parsed_nat import (
+    AsaInterface,
+    AsaNatRule,
+    AsaNatSource,
+)
 
 
 class ParsedObjectType(StrEnum):
@@ -159,3 +164,11 @@ class ParsedConfig:
     service_objects: list[ParsedServiceObject] = field(default_factory=list)
     rules: list[ParsedAccessRule] = field(default_factory=list)
     crypto_map_links: list[CryptoMapLink] = field(default_factory=list)
+    nat_rules: list[AsaNatRule] = field(default_factory=list)
+    interfaces: list[AsaInterface] = field(default_factory=list)
+    asa_version: tuple[int, ...] | None = None
+    transparent: bool = False
+    pat_block_size: int = 512
+    pat_max_blocks_per_host: int = 4
+    nat_settings: dict[str, AsaNatSource] = field(default_factory=dict)
+    nat_aliases: dict[str, AsaNatSource] = field(default_factory=dict)

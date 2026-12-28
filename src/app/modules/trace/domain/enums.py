@@ -7,6 +7,9 @@ class TraceCanonicalKind(StrEnum):
     """Discriminator for polymorphic `canonical_id` references."""
 
     RULE = "rule"
+    NAT_RULE = "nat_rule"
+    NAT_RULE_OPERAND = "nat_rule_operand"
+    NAT_TRANSLATION = "nat_translation"
     OBJECT = "object"
     OBJECT_MEMBER = "object_member"
     ZONE = "zone"

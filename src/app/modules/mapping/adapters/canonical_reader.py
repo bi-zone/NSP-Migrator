@@ -13,6 +13,9 @@ from app.modules.canonical.application.use_cases.get_canonical_rule_scope import
     GetCanonicalRuleScopeUseCase,
 )
 from app.modules.canonical.domain import ObjectFamily as CanonicalObjectFamily
+from app.modules.canonical.nat.application.use_cases.get_nat_mapping_selection import (
+    GetNatMappingSelectionUseCase,
+)
 from app.modules.mapping.domain.exceptions import (
     MappingModuleError,
     MappingModuleNotFoundError,
@@ -32,6 +35,7 @@ from app.modules.mapping.ports.canonical_reader.schemas import (
     CanonicalServiceKind,
     CanonicalZone,
 )
+from app.modules.mapping.ports.nat_scope import CanonicalNatScopeSelection
 
 
 class CanonicalReader(CanonicalReaderPort):
@@ -228,3 +232,34 @@ class CanonicalReader(CanonicalReaderPort):
             )
             for rule in canonical_result.rules
         ]
+
+
+class CanonicalNatReader:
+    def __init__(self, read_selection: GetNatMappingSelectionUseCase) -> None:
+        self.read_selection = read_selection
+
+    async def execute(
+        self, snapshot_id: UUID, rule_ids: tuple[UUID, ...]
+    ) -> CanonicalNatScopeSelection:
+        selection = await self.read_selection.execute(snapshot_id, rule_ids)
+        return CanonicalNatScopeSelection(
+            rules=selection.rules,
+            entities=CanonicalScopeEntities(
+                zones=[
+                    CanonicalZone(zone.id, zone.zone_key, zone.name)
+                    for zone in selection.zones
+                ],
+                addr_objects=[
+                    CanonicalReader._map_canonical_obj_to_addr(obj)
+                    for obj in selection.objects
+                    if obj.object_family == CanonicalObjectFamily.ADDR
+                ],
+                services=[
+                    CanonicalReader._map_canonical_obj_to_service(obj)
+                    for obj in selection.objects
+                    if obj.object_family == CanonicalObjectFamily.SERVICE
+                ],
+            ),
+            interface_zone_hints=selection.interface_zone_hints,
+            reverse_origin_ids=selection.reverse_origin_ids,
+        )

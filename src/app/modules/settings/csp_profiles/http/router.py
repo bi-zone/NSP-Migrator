@@ -46,7 +46,10 @@ from app.modules.settings.csp_profiles.di.dependencies import (
     test_profile_connection_uc,
     update_profile_uc,
 )
-from app.modules.settings.csp_profiles.domain.enums import CertificateBundleFormat
+from app.modules.settings.csp_profiles.domain.enums import (
+    CertificateBundleFormat,
+    CSPApiVersion,
+)
 from app.modules.settings.csp_profiles.http.schemas import (
     CSPProfileResponse,
     CSPProfileSummaryResponse,
@@ -65,6 +68,7 @@ async def create_profile(
     password: Annotated[str, Form(min_length=1)],
     certificate: Annotated[UploadFile, File()],
     certificate_passphrase: Annotated[str | None, Form()] = None,
+    api_version: Annotated[CSPApiVersion, Form()] = CSPApiVersion.V1_7_6,
     use_case: CreateProfileUseCase = Depends(create_profile_uc),
 ) -> CSPProfileResponse:
     bundle_data, bundle_format = await read_certificate_upload(certificate)
@@ -74,6 +78,7 @@ async def create_profile(
             base_url=base_url,
             username=username,
             password=password,
+            api_version=api_version,
             certificate_bundle=CertificateBundleDTO(
                 data=bundle_data,
                 format=bundle_format,
@@ -114,6 +119,7 @@ async def update_profile(
     password: Annotated[str | None, Form(min_length=1)] = None,
     certificate_passphrase: Annotated[str | None, Form()] = None,
     certificate: Annotated[UploadFile | None, File()] = None,
+    api_version: Annotated[CSPApiVersion | None, Form()] = None,
     use_case: UpdateProfileUseCase = Depends(update_profile_uc),
 ) -> CSPProfileResponse:
     certificate_data, certificate_format = await _patch_certificate(certificate)
@@ -124,6 +130,7 @@ async def update_profile(
             base_url=_patch_form_value(base_url),
             username=_patch_form_value(username),
             password=_patch_form_value(password),
+            api_version=api_version if api_version is not None else UNSET,
             certificate_bundle=CertificateBundleDTO(
                 data=certificate_data,  # type: ignore
                 format=certificate_format,  # type: ignore

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from app.modules.canonical.domain import CanonicalObject, ObjectFamily, ObjectKind
 from app.modules.imports.cisco_asa.adapters.normalizer.state import (
-    _mask_to_prefix,
+    _address_prefix,
     _NormalizerState,
     _ObjectRef,
 )
@@ -26,6 +26,7 @@ def ensure_host_ref(
     line-level provenance.
     """
     ip = ref.removeprefix("host:")
+    version = 6 if ":" in ip else 4
     key = f"addr:host:{ip}"
     if key not in state.objects_by_key:
         obj = CanonicalObject.create(
@@ -34,8 +35,8 @@ def ensure_host_ref(
             object_family=ObjectFamily.ADDR,
             object_kind=ObjectKind.HOST,
             name=ip,
-            ip_version=4,
-            cidr=f"{ip}/32",
+            ip_version=version,
+            cidr=f"{ip}/{128 if version == 6 else 32}",
         )
         state.register(obj)
         state.emit_trace(
@@ -64,7 +65,7 @@ def ensure_subnet_ref(
     """
     body = ref.removeprefix("net:")
     ip_str, mask = body.split("/", 1)
-    prefix = _mask_to_prefix(mask)
+    prefix = _address_prefix(ip_str, mask)
     if prefix is None:
         return ensure_unresolved_ref(
             ref=ref,
@@ -81,7 +82,7 @@ def ensure_subnet_ref(
             object_family=ObjectFamily.ADDR,
             object_kind=ObjectKind.SUBNET,
             name=cidr,
-            ip_version=4,
+            ip_version=6 if ":" in ip_str else 4,
             cidr=cidr,
         )
         state.register(obj)
@@ -157,6 +158,7 @@ def resolve_host_member(
     traces/issues directly. Group-level helpers decide how to trace/report.
     """
     ip = ref.removeprefix("host:")
+    version = 6 if ":" in ip else 4
     key = f"addr:host:{ip}"
     if key not in objects_by_key:
         obj = CanonicalObject.create(
@@ -165,8 +167,8 @@ def resolve_host_member(
             object_family=ObjectFamily.ADDR,
             object_kind=ObjectKind.HOST,
             name=ip,
-            ip_version=4,
-            cidr=f"{ip}/32",
+            ip_version=version,
+            cidr=f"{ip}/{128 if version == 6 else 32}",
         )
         register(obj)
     return key
@@ -182,7 +184,7 @@ def resolve_subnet_member(
     """Resolve address-group net: member to object key or None on bad mask."""
     body = ref.removeprefix("net:")
     ip_str, mask = body.split("/", 1)
-    prefix = _mask_to_prefix(mask)
+    prefix = _address_prefix(ip_str, mask)
     if prefix is None:
         return None
     cidr = f"{ip_str}/{prefix}"
@@ -194,7 +196,7 @@ def resolve_subnet_member(
             object_family=ObjectFamily.ADDR,
             object_kind=ObjectKind.SUBNET,
             name=cidr,
-            ip_version=4,
+            ip_version=6 if ":" in ip_str else 4,
             cidr=cidr,
         )
         register(obj)

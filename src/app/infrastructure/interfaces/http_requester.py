@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol, TypeAlias
 
@@ -12,6 +13,12 @@ HttpRequesterJsonValue: TypeAlias = (
 class HttpMethod(StrEnum):
     GET = "GET"
     POST = "POST"
+
+
+@dataclass(frozen=True, slots=True)
+class RawHttpResponse:
+    status_code: int
+    body: str
 
 
 # -- Base Http Requester Exceptions
@@ -49,6 +56,15 @@ class HttpResponseStatusError(HttpRequesterError):
 
 # -- Http Requester Interface
 class IAsyncHttpRequester(Protocol):
+    async def request_raw(
+        self,
+        method: HttpMethod,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json: HttpRequesterJsonValue | None = None,
+    ) -> RawHttpResponse: ...
+
     async def request(
         self,
         method: HttpMethod,

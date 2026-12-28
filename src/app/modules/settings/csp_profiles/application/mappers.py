@@ -33,6 +33,7 @@ def profile_to_dto(profile: CSPProfile) -> CSPProfileDTO:
         is_connectable=profile.is_connectable,
         created_at=profile.created_at,
         updated_at=profile.updated_at,
+        api_version=profile.api_version,
     )
 
 

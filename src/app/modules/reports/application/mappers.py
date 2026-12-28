@@ -20,6 +20,7 @@ def report_to_header_dto(
         target_name=report.environment.target_name,
         target_id=report.environment.target_id,
         created_at=report.created_at,
+        kind=report.kind,
     )
 
 
@@ -36,4 +37,5 @@ def report_rule_to_dto(rule: ReportRule) -> ReportRuleDTO:
         service_values=rule.service_values,
         migration_result=rule.migration_result,
         reason=rule.reason,
+        nat_details=rule.nat_details,
     )

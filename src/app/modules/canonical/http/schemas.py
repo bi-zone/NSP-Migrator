@@ -15,6 +15,7 @@ from app.core.fastapi.querying import PaginationResponse
 
 # TODO:: Think about mirroring
 from app.modules.canonical.domain.enums import (
+    NatCoverageStatus,
     ObjectFamily,
     ObjectKind,
     OperandRole,
@@ -35,6 +36,7 @@ class CanonicalSnapshotResponse(BaseModel):
     normalizer_version: str = Field(
         description="Normalizer version used when the snapshot was materialized."
     )
+    nat_coverage_status: NatCoverageStatus | None = None
     status: SnapshotStatus = Field(
         description="Snapshot lifecycle status (see domain.enums.SnapshotStatus)."
     )
@@ -341,3 +343,18 @@ class CanonicalIssueResponse(BaseModel):
     )
 
     model_config = {"from_attributes": True}
+
+
+class CanonicalInterfaceSummaryResponse(BaseModel):
+    id: UUID
+    interface_key: str
+    name: str
+    addresses: list[str]
+
+    model_config = {"from_attributes": True}
+
+
+class CanonicalInterfaceResponse(CanonicalInterfaceSummaryResponse):
+    canonical_snapshot_id: UUID
+    hardware_name: str | None
+    zone_id: UUID | None

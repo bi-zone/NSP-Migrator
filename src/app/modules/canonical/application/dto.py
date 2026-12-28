@@ -11,6 +11,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.modules.canonical.domain.enums import (
+    NatCoverageStatus,
     ObjectFamily,
     ObjectKind,
     OperandRole,
@@ -32,6 +33,7 @@ class CanonicalSnapshotDTO:
     rules_total: int
     issues_total: int
     created_at: datetime
+    nat_coverage_status: NatCoverageStatus | None = None
 
 
 @dataclass(slots=True)
@@ -153,3 +155,18 @@ class CanonicalIssueDTO:
     source_line_start: int | None
     source_line_end: int | None
     created_at: datetime
+
+
+@dataclass(slots=True)
+class CanonicalInterfaceSummaryDTO:
+    id: UUID
+    interface_key: str
+    name: str
+    addresses: list[str]
+
+
+@dataclass(slots=True)
+class CanonicalInterfaceDTO(CanonicalInterfaceSummaryDTO):
+    canonical_snapshot_id: UUID
+    hardware_name: str | None
+    zone_id: UUID | None

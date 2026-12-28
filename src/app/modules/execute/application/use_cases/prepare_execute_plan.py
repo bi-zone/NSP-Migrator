@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +25,8 @@ from app.modules.execute.ports.mapping_reader.schemas import (
 )
 from app.modules.execute.ports.repositories import ExecuteRepositoryPort
 from app.modules.execute.services.rules_comparer import RulesComparer
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,10 +66,18 @@ class PrepareExecutePlanUseCase:
         command: PrepareExecutePlanCommand,
     ) -> PrepareExecutePlanResult:
         """Prepare plan rules and compare them with runtime SD-WAN catalog."""
+        logger.info(
+            "[FW-PREPARE-DEBUG] scope_id=%s stage=load_mapping_scope",
+            command.mapping_scope_id,
+        )
         mapping_scope: MappingScopeData = (
             await self.mapping_reader.get_mapping_scope_data(
                 mapping_scope_id=command.mapping_scope_id,
             )
+        )
+        logger.info(
+            "[FW-PREPARE-DEBUG] scope_id=%s stage=load_mapped_rules",
+            command.mapping_scope_id,
         )
         mapped_rules_data: list[
             MappedRuleData
@@ -85,10 +96,24 @@ class PrepareExecutePlanUseCase:
             self._collect_rule_refs(draft for _, draft in prepared_rules)
         )
 
+        logger.info(
+            "[FW-PREPARE-DEBUG] scope_id=%s stage=open_csp_profile "
+            "profile_id=%s vpc_id=%s target_id=%s mapped_rules=%d",
+            command.mapping_scope_id,
+            mapping_scope.csp_profile_id,
+            mapping_scope.vpc_id,
+            mapping_scope.sdwan_target_id,
+            len(mapped_rules_data),
+        )
         async with self.sdwan_gateway_provider.acquire(
             mapping_scope.csp_profile_id,
             mapping_scope.vpc_id,
+            scope_created_at=mapping_scope.created_at,
         ) as sdwan_gateway:
+            logger.info(
+                "[FW-PREPARE-DEBUG] scope_id=%s stage=read_csp_catalog",
+                command.mapping_scope_id,
+            )
             # -- check that catalog fingerprint not changed
             current_catalog: SdwanFullCatalog = (
                 await sdwan_gateway.get_sdwan_full_catalog()
@@ -99,6 +124,10 @@ class PrepareExecutePlanUseCase:
                     "SD-WAN catalog changed after mapping. "
                     "Create a new mapping scope before preparing an execute plan."
                 )
+            logger.info(
+                "[FW-PREPARE-DEBUG] scope_id=%s stage=read_existing_fw_and_linked_objects",
+                command.mapping_scope_id,
+            )
             # -- get policies with linked objects
             sdwan_policy_catalog: SdwanPolicyCatalog = (
                 await sdwan_gateway.get_sdwan_policy_catalog(
@@ -109,6 +138,10 @@ class PrepareExecutePlanUseCase:
                 )
             )
 
+        logger.info(
+            "[FW-PREPARE-DEBUG] scope_id=%s stage=compare_rules",
+            command.mapping_scope_id,
+        )
         execute_plan = ExecutePlan.create(
             mapping_scope_id=command.mapping_scope_id,
             catalog_fingerprint=catalog_fingerprint,
@@ -133,11 +166,21 @@ class PrepareExecutePlanUseCase:
                 )
             )
 
+        logger.info(
+            "[FW-PREPARE-DEBUG] scope_id=%s stage=save_plan plan_id=%s",
+            command.mapping_scope_id,
+            execute_plan.id,
+        )
         await self.execute_repo.add_plan_with_rules(
             plan=execute_plan,
             rules=execute_plan_rules,
         )
 
+        logger.info(
+            "[FW-PREPARE-DEBUG] scope_id=%s stage=ready plan_id=%s",
+            command.mapping_scope_id,
+            execute_plan.id,
+        )
         return PrepareExecutePlanResult(
             id=execute_plan.id,
             mapping_scope_id=execute_plan.mapping_scope_id,
